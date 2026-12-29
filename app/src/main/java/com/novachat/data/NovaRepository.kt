@@ -153,6 +153,10 @@ data class StatusRecord(
     val authorHandle: String,
     val caption: String,
     val artKind: ArtKind,
+    val fontStyle: com.novachat.model.StatusFontStyle = com.novachat.model.StatusFontStyle.MODERNA,
+    val textAlign: com.novachat.model.StatusTextAlign = com.novachat.model.StatusTextAlign.CENTER,
+    val textSize: com.novachat.model.StatusTextSize = com.novachat.model.StatusTextSize.MEDIUM,
+    val textHighlight: com.novachat.model.StatusTextHighlight = com.novachat.model.StatusTextHighlight.NONE,
     val createdAt: Long,
     val expiresAt: Long
 )
@@ -242,7 +246,16 @@ interface NovaRepository {
     suspend fun deleteMessage(conversationId: String, messageId: String): Result<Unit>
 
     fun observeStatuses(): Flow<List<StatusRecord>>
-    suspend fun publishStatus(me: UserProfile, caption: String, artKind: ArtKind): Result<Unit>
+    suspend fun publishStatus(
+        me: UserProfile,
+        caption: String,
+        artKind: ArtKind,
+        fontStyle: com.novachat.model.StatusFontStyle = com.novachat.model.StatusFontStyle.MODERNA,
+        textAlign: com.novachat.model.StatusTextAlign = com.novachat.model.StatusTextAlign.CENTER,
+        textSize: com.novachat.model.StatusTextSize = com.novachat.model.StatusTextSize.MEDIUM,
+        textHighlight: com.novachat.model.StatusTextHighlight = com.novachat.model.StatusTextHighlight.NONE
+    ): Result<StatusRecord>
+    suspend fun deleteStatus(statusId: String): Result<Unit>
 
     fun observeCalls(uid: String): Flow<List<CallHistoryRecord>>
     suspend fun createCall(

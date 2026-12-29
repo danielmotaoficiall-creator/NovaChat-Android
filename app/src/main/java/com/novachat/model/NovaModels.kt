@@ -47,13 +47,85 @@ enum class MessageType {
     CONTACT
 }
 
-enum class ArtKind {
-    SUNSET,
-    MOUNTAIN,
-    CITY,
-    LAKE,
-    STUDIO,
-    NIGHT
+enum class ArtKind(val label: String) {
+    AURORA("Aurora"),
+    SUNSET("Pôr do Sol"),
+    NEON_PULSE("Neon"),
+    OBSIDIAN_GOLD("Ouro"),
+    CRIMSON_VELVET("Rubi"),
+    MIDNIGHT_OCEAN("Oceano"),
+    EMERALD_GLASS("Esmeralda"),
+    RETRO_SYNTH("Synth"),
+    PEACH_DREAM("Pêssego"),
+    STUDIO("Índigo"),
+    NIGHT("Noite"),
+    MOUNTAIN("Montanha"),
+    CITY("Cidade"),
+    LAKE("Lago");
+
+    companion object {
+        val studioPresets: List<ArtKind> = listOf(
+            AURORA, SUNSET, NEON_PULSE, OBSIDIAN_GOLD, CRIMSON_VELVET,
+            MIDNIGHT_OCEAN, EMERALD_GLASS, RETRO_SYNTH, PEACH_DREAM, STUDIO, NIGHT, MOUNTAIN
+        )
+
+        fun fromRaw(raw: String?): ArtKind =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: AURORA
+    }
+}
+
+enum class StatusFontStyle(val label: String) {
+    MODERNA("Moderna"),
+    ELEGANTE("Elegante"),
+    MAQUINA("Máquina"),
+    IMPACTO("Impacto"),
+    MANUSCRITA("Manuscrita");
+
+    fun next(): StatusFontStyle = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromRaw(raw: String?): StatusFontStyle =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MODERNA
+    }
+}
+
+enum class StatusTextAlign(val label: String) {
+    CENTER("Centro"),
+    LEFT("Esquerda"),
+    RIGHT("Direita");
+
+    fun next(): StatusTextAlign = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromRaw(raw: String?): StatusTextAlign =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CENTER
+    }
+}
+
+enum class StatusTextSize(val label: String, val spValue: Int) {
+    SMALL("P", 20),
+    MEDIUM("M", 28),
+    LARGE("G", 36);
+
+    fun next(): StatusTextSize = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromRaw(raw: String?): StatusTextSize =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+enum class StatusTextHighlight(val label: String) {
+    NONE("Limpo"),
+    DARK_PILL("Fundo escuro"),
+    LIGHT_PILL("Fundo claro");
+
+    fun next(): StatusTextHighlight = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromRaw(raw: String?): StatusTextHighlight =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NONE
+    }
 }
 
 @Immutable
@@ -216,11 +288,17 @@ data class ContactPerson(
 @Immutable
 data class StoryItem(
     val id: String,
+    val authorUid: String = "",
     val authorName: String,
     val avatar: AvatarStyle,
     val timeLabel: String,
     val caption: String,
     val art: ArtKind,
+    val fontStyle: StatusFontStyle = StatusFontStyle.MODERNA,
+    val textAlign: StatusTextAlign = StatusTextAlign.CENTER,
+    val textSize: StatusTextSize = StatusTextSize.MEDIUM,
+    val textHighlight: StatusTextHighlight = StatusTextHighlight.NONE,
+    val isMine: Boolean = false,
     val seen: Boolean
 )
 

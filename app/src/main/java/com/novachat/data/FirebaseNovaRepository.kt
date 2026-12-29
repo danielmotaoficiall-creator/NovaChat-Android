@@ -635,13 +635,14 @@ class FirebaseNovaRepository(
 
     override fun observeStatuses(): Flow<List<StatusRecord>> = callbackFlow {
         val reg = db.collection("statuses")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(40)
-            .addSnapshotListener { snap, _ ->
+            .limit(60)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) return@addSnapshotListener
                 val now = System.currentTimeMillis()
-                val list = snap?.documents?.mapNotNull { it.toStatusRecord() }
-                    ?.filter { it.expiresAt > now }
-                    .orEmpty()
+                val list = snap.documents
+                    .mapNotNull { it.toStatusRecord() }
+                    .filter { it.expiresAt <= 0L || it.expiresAt > now }
+                    .sortedByDescending { it.createdAt }
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -650,21 +651,74 @@ class FirebaseNovaRepository(
     override suspend fun publishStatus(
         me: UserProfile,
         caption: String,
-        artKind: ArtKind
-    ): Result<Unit> = runCatching {
+        artKind: ArtKind,
+        fontStyle: com.novachat.model.StatusFontStyle,
+        textAlign: com.novachat.model.StatusTextAlign,
+        textSize: com.novachat.model.StatusTextSize,
+        textHighlight: com.novachat.model.StatusTextHighlight
+    ): Result<StatusRecord> = runCatching {
         val now = System.currentTimeMillis()
+        val expiresAt = now + 24L * 60L * 60L * 1000L
         val id = "st_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        val payload = mapOf(
+        val cleanCaption = caption.trim()
+        val fullPayload = mapOf(
             "id" to id,
             "authorUid" to me.uid,
             "authorName" to me.displayName,
             "authorHandle" to me.handle,
-            "caption" to caption.trim(),
+            "caption" to cleanCaption,
             "artKind" to artKind.name,
+            "fontStyle" to fontStyle.name,
+            "textAlign" to textAlign.name,
+            "textSize" to textSize.name,
+            "textHighlight" to textHighlight.name,
             "createdAt" to now,
-            "expiresAt" to (now + 24L * 60L * 60L * 1000L)
+            "expiresAt" to expiresAt
         )
-        db.collection("statuses").document(id).set(payload).await()
+        val ref = db.collection("statuses").document(id)
+        try {
+            ref.set(fullPayload).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                // Compatibility fallback for older strict schema rules
+                val legacyArt = if (artKind.name in setOf("SUNSET", "MOUNTAIN", "CITY", "LAKE", "STUDIO", "NIGHT")) {
+                    artKind.name
+                } else {
+                    ArtKind.STUDIO.name
+                }
+                val legacyPayload = mapOf(
+                    "id" to id,
+                    "authorUid" to me.uid,
+                    "authorName" to me.displayName,
+                    "authorHandle" to me.handle,
+                    "caption" to cleanCaption,
+                    "artKind" to legacyArt,
+                    "createdAt" to now,
+                    "expiresAt" to expiresAt
+                )
+                ref.set(legacyPayload).await()
+            } else {
+                throw e
+            }
+        }
+        StatusRecord(
+            id = id,
+            authorUid = me.uid,
+            authorName = me.displayName,
+            authorHandle = me.handle,
+            caption = cleanCaption,
+            artKind = artKind,
+            fontStyle = fontStyle,
+            textAlign = textAlign,
+            textSize = textSize,
+            textHighlight = textHighlight,
+            createdAt = now,
+            expiresAt = expiresAt
+        )
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun deleteStatus(statusId: String): Result<Unit> = runCatching {
+        db.collection("statuses").document(statusId).delete().await()
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
@@ -872,16 +926,17 @@ class FirebaseNovaRepository(
         val id = getString("id") ?: id
         val authorUid = getString("authorUid") ?: return null
         val caption = getString("caption") ?: return null
-        val artKind = runCatching {
-            ArtKind.valueOf(getString("artKind") ?: ArtKind.STUDIO.name)
-        }.getOrDefault(ArtKind.STUDIO)
         return StatusRecord(
             id = id,
             authorUid = authorUid,
             authorName = getString("authorName") ?: "Usuário",
             authorHandle = getString("authorHandle") ?: "usuario",
             caption = caption,
-            artKind = artKind,
+            artKind = ArtKind.fromRaw(getString("artKind")),
+            fontStyle = com.novachat.model.StatusFontStyle.fromRaw(getString("fontStyle")),
+            textAlign = com.novachat.model.StatusTextAlign.fromRaw(getString("textAlign")),
+            textSize = com.novachat.model.StatusTextSize.fromRaw(getString("textSize")),
+            textHighlight = com.novachat.model.StatusTextHighlight.fromRaw(getString("textHighlight")),
             createdAt = getLong("createdAt") ?: 0L,
             expiresAt = getLong("expiresAt") ?: 0L
         )

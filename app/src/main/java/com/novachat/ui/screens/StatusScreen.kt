@@ -229,9 +229,9 @@ private fun EditorialStoryCard(
     val colors = NovaTheme.colors
     Box(
         modifier = modifier
-            .height(210.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .border(1.5.dp, colors.accent, RoundedCornerShape(24.dp))
+            .height(220.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .border(1.5.dp, colors.accent, RoundedCornerShape(22.dp))
             .clickable { onClick() }
     ) {
         EditorialArtCanvas(kind = story.art, modifier = Modifier.fillMaxSize())
@@ -240,9 +240,9 @@ private fun EditorialStoryCard(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.48f),
-                        0.45f to Color.Black.copy(alpha = 0.08f),
-                        1f to Color.Black.copy(alpha = 0.88f)
+                        0f to Color.Black.copy(alpha = 0.42f),
+                        0.45f to Color.Black.copy(alpha = 0.12f),
+                        1f to Color.Black.copy(alpha = 0.84f)
                     )
                 )
         )
@@ -255,16 +255,30 @@ private fun EditorialStoryCard(
         ) {
             AvatarBadge(avatar = story.avatar, size = 34.dp, cornerRadius = 17.dp)
         }
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 34.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            com.novachat.ui.components.StatusStyledTextBox(
+                text = story.caption,
+                fontStyle = story.fontStyle,
+                textAlign = story.textAlign,
+                textSize = story.textSize,
+                textHighlight = story.textHighlight,
+                scaleFactor = 0.48f,
+                maxLines = 4
+            )
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(12.dp)
         ) {
-            Text(story.authorName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(2.dp))
-            Text(story.caption, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.82f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Text(story.timeLabel, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.62f))
+            Text(story.authorName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${story.timeLabel} · ${story.art.label}", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
         }
     }
 }

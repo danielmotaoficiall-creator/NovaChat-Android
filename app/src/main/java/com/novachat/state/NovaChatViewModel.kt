@@ -126,6 +126,8 @@ data class NovaUiState(
     val lastBackupSummary: String? = null,
     val profileSaving: Boolean = false,
     val profileError: String? = null,
+    val statusPublishing: Boolean = false,
+    val statusError: String? = null,
     val deleteAccountBusy: Boolean = false,
     val lightboxMedia: LightboxMedia? = null,
     val activeStoryIndex: Int? = null,
@@ -276,17 +278,23 @@ data class NovaUiState(
 
     val stories: List<StoryItem>
         get() = statusRecords.map { st ->
-            val user = allUsers.firstOrNull { it.uid == st.authorUid }
+            val user = if (st.authorUid == userUid) currentUser else allUsers.firstOrNull { it.uid == st.authorUid }
             val avatar = user?.let {
                 AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, it.avatarPhotoBytes)
             } ?: AuthValidator.avatarFor(st.authorName, st.authorUid)
             StoryItem(
                 id = st.id,
+                authorUid = st.authorUid,
                 authorName = if (st.authorUid == userUid) "Você (${st.authorName})" else st.authorName,
                 avatar = avatar,
                 timeLabel = formatEpochTime(st.createdAt),
                 caption = st.caption,
                 art = st.artKind,
+                fontStyle = st.fontStyle,
+                textAlign = st.textAlign,
+                textSize = st.textSize,
+                textHighlight = st.textHighlight,
+                isMine = st.authorUid == userUid,
                 seen = st.id in seenStatusIds
             )
         }
@@ -1544,22 +1552,72 @@ class NovaChatViewModel(
     // -------------------------------------------------------------------------
     // Real-Time Status / Momentos
     // -------------------------------------------------------------------------
-    fun setPublishStatusDialogOpen(open: Boolean) = _uiState.update { it.copy(publishStatusDialogOpen = open) }
+    fun setPublishStatusDialogOpen(open: Boolean) = _uiState.update {
+        it.copy(publishStatusDialogOpen = open, statusError = null)
+    }
 
-    fun publishStatus(caption: String, artKind: ArtKind) {
-        val me = _uiState.value.currentUser ?: return
-        val check = AuthValidator.validateStatusCaption(caption)
-        if (check is ValidationResult.Invalid) {
-            showSnackbar(check.message)
+    fun clearStatusError() = _uiState.update { it.copy(statusError = null) }
+
+    fun publishStatus(
+        caption: String,
+        artKind: ArtKind,
+        fontStyle: com.novachat.model.StatusFontStyle = com.novachat.model.StatusFontStyle.MODERNA,
+        textAlign: com.novachat.model.StatusTextAlign = com.novachat.model.StatusTextAlign.CENTER,
+        textSize: com.novachat.model.StatusTextSize = com.novachat.model.StatusTextSize.MEDIUM,
+        textHighlight: com.novachat.model.StatusTextHighlight = com.novachat.model.StatusTextHighlight.NONE
+    ) {
+        if (_uiState.value.statusPublishing) return
+        val me = _uiState.value.currentUser
+        if (me == null) {
+            _uiState.update { it.copy(statusError = "Sessão carregando. Tente novamente em instantes.") }
             return
         }
+        val check = AuthValidator.validateStatusCaption(caption)
+        if (check is ValidationResult.Invalid) {
+            _uiState.update { it.copy(statusError = check.message) }
+            return
+        }
+        _uiState.update { it.copy(statusPublishing = true, statusError = null) }
         viewModelScope.launch {
-            repository.publishStatus(me, caption, artKind).fold(
-                onSuccess = {
-                    _uiState.update { it.copy(publishStatusDialogOpen = false) }
+            repository.publishStatus(
+                me = me,
+                caption = caption,
+                artKind = artKind,
+                fontStyle = fontStyle,
+                textAlign = textAlign,
+                textSize = textSize,
+                textHighlight = textHighlight
+            ).fold(
+                onSuccess = { created ->
+                    _uiState.update { state ->
+                        val merged = (listOf(created) + state.statusRecords.filterNot { it.id == created.id })
+                            .sortedByDescending { it.createdAt }
+                        state.copy(
+                            statusPublishing = false,
+                            statusError = null,
+                            publishStatusDialogOpen = false,
+                            statusRecords = merged
+                        )
+                    }
                     showSnackbar("Momento publicado para seus contatos!")
                 },
-                onFailure = { showSnackbar(it.message ?: "Erro ao publicar momento.") }
+                onFailure = { err ->
+                    val msg = err.message ?: "Não foi possível publicar o momento."
+                    _uiState.update { it.copy(statusPublishing = false, statusError = msg) }
+                    showSnackbar(msg)
+                }
+            )
+        }
+    }
+
+    fun deleteStatus(statusId: String) {
+        if (statusId.isBlank()) return
+        closeStory()
+        _uiState.update { s -> s.copy(statusRecords = s.statusRecords.filterNot { it.id == statusId }) }
+        viewModelScope.launch {
+            repository.deleteStatus(statusId).fold(
+                onSuccess = { showSnackbar("Momento apagado") },
+                onFailure = { showSnackbar(it.message ?: "Não foi possível apagar o momento.") }
             )
         }
     }

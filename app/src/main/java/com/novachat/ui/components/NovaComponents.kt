@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
@@ -218,6 +219,168 @@ fun EditorialArtCanvas(
         val w = size.width
         val h = size.height
         when (kind) {
+            ArtKind.AURORA -> {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF041C2C), Color(0xFF064E3B), Color(0xFF0F766E), Color(0xFF1E1B4B)),
+                        start = Offset(0f, 0f),
+                        end = Offset(w, h)
+                    )
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0x8834D399), Color.Transparent)),
+                    radius = w * 0.65f,
+                    center = Offset(w * 0.22f, h * 0.28f)
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0x8838BDF8), Color.Transparent)),
+                    radius = w * 0.7f,
+                    center = Offset(w * 0.85f, h * 0.65f)
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0x66A78BFA), Color.Transparent)),
+                    radius = w * 0.5f,
+                    center = Offset(w * 0.5f, h * 0.85f)
+                )
+            }
+            ArtKind.NEON_PULSE -> {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF0B061F), Color(0xFF3B0764), Color(0xFF701A75), Color(0xFF1E1B4B))
+                    )
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0xAAEC4899), Color.Transparent)),
+                    radius = w * 0.62f,
+                    center = Offset(w * 0.78f, h * 0.24f)
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0xAA6366F1), Color.Transparent)),
+                    radius = w * 0.65f,
+                    center = Offset(w * 0.18f, h * 0.74f)
+                )
+                drawCircle(
+                    color = Color(0x33FFFFFF),
+                    radius = w * 0.34f,
+                    center = Offset(w * 0.5f, h * 0.5f),
+                    style = Stroke(width = 2.5f)
+                )
+            }
+            ArtKind.OBSIDIAN_GOLD -> {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF09090B), Color(0xFF1C1917), Color(0xFF422006), Color(0xFF0C0A09))
+                    )
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0x99F59E0B), Color.Transparent)),
+                    radius = w * 0.68f,
+                    center = Offset(w * 0.82f, h * 0.22f)
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0x55FDE68A), Color.Transparent)),
+                    radius = w * 0.45f,
+                    center = Offset(w * 0.18f, h * 0.78f)
+                )
+                drawLine(
+                    color = Color(0x44FBBF24),
+                    start = Offset(0f, h * 0.3f),
+                    end = Offset(w, h * 0.12f),
+                    strokeWidth = 2f
+                )
+                drawLine(
+                    color = Color(0x33FBBF24),
+                    start = Offset(0f, h * 0.88f),
+                    end = Offset(w, h * 0.70f),
+                    strokeWidth = 2f
+                )
+            }
+            ArtKind.CRIMSON_VELVET -> {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF1F0610), Color(0xFF881337), Color(0xFFBE123C), Color(0xFF2D0A1B))
+                    )
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0x99FB7185), Color.Transparent)),
+                    radius = w * 0.65f,
+                    center = Offset(w * 0.28f, h * 0.32f)
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0x66F97316), Color.Transparent)),
+                    radius = w * 0.55f,
+                    center = Offset(w * 0.8f, h * 0.78f)
+                )
+            }
+            ArtKind.MIDNIGHT_OCEAN -> {
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF020617), Color(0xFF0C4A6E), Color(0xFF0369A1), Color(0xFF082F49))
+                    )
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0x8822D3EE), Color.Transparent)),
+                    radius = w * 0.60f,
+                    center = Offset(w * 0.5f, h * 0.38f)
+                )
+                val wave = Path().apply {
+                    moveTo(0f, h * 0.72f)
+                    cubicTo(w * 0.3f, h * 0.62f, w * 0.7f, h * 0.82f, w, h * 0.70f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(wave, Color(0x550F172A))
+            }
+            ArtKind.EMERALD_GLASS -> {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF022C22), Color(0xFF065F46), Color(0xFF10B981), Color(0xFF064E3B))
+                    )
+                )
+                drawRoundRect(
+                    color = Color(0x22FFFFFF),
+                    topLeft = Offset(w * 0.12f, h * 0.16f),
+                    size = Size(w * 0.76f, h * 0.68f),
+                    cornerRadius = CornerRadius(w * 0.10f)
+                )
+                drawRoundRect(
+                    color = Color(0x38FFFFFF),
+                    topLeft = Offset(w * 0.12f, h * 0.16f),
+                    size = Size(w * 0.76f, h * 0.68f),
+                    cornerRadius = CornerRadius(w * 0.10f),
+                    style = Stroke(width = 2f)
+                )
+            }
+            ArtKind.RETRO_SYNTH -> {
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF0F0524), Color(0xFF4C1D95), Color(0xFFDB2777), Color(0xFFF59E0B))
+                    )
+                )
+                drawCircle(
+                    Brush.verticalGradient(listOf(Color(0xFFFDE047), Color(0xFFF97316), Color(0xFFEC4899))),
+                    radius = w * 0.24f,
+                    center = Offset(w * 0.5f, h * 0.54f)
+                )
+                drawRect(Color(0xD90F0524), topLeft = Offset(0f, h * 0.62f), size = Size(w, h * 0.38f))
+                for (i in 1..5) {
+                    val y = h * (0.62f + i * 0.07f)
+                    drawLine(Color(0x55EC4899), Offset(0f, y), Offset(w, y), strokeWidth = 1.5f)
+                }
+            }
+            ArtKind.PEACH_DREAM -> {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF9A3412), Color(0xFFEA580C), Color(0xFFFB7185), Color(0xFFF43F5E))
+                    )
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0xAAFED7AA), Color.Transparent)),
+                    radius = w * 0.62f,
+                    center = Offset(w * 0.25f, h * 0.25f)
+                )
+            }
             ArtKind.SUNSET -> {
                 drawRect(
                     Brush.verticalGradient(
@@ -624,7 +787,8 @@ fun StoryViewerOverlay(
     activeIndex: Int,
     onStep: (Int) -> Unit,
     onClose: () -> Unit,
-    onReply: (String) -> Unit
+    onReply: (String) -> Unit,
+    onDelete: (String) -> Unit = {}
 ) {
     val story = stories.getOrNull(activeIndex) ?: return
     var replyText by remember(activeIndex) { mutableStateOf("") }
@@ -636,9 +800,10 @@ fun StoryViewerOverlay(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.72f),
-                        0.35f to Color.Black.copy(alpha = 0.10f),
-                        1f to Color.Black.copy(alpha = 0.90f)
+                        0f to Color.Black.copy(alpha = 0.58f),
+                        0.30f to Color.Black.copy(alpha = 0.08f),
+                        0.72f to Color.Black.copy(alpha = 0.14f),
+                        1f to Color.Black.copy(alpha = 0.78f)
                     )
                 )
         )
@@ -678,72 +843,100 @@ fun StoryViewerOverlay(
                         AvatarBadge(avatar = story.avatar, size = 38.dp, cornerRadius = 19.dp)
                         Column {
                             Text(story.authorName, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            Text(story.timeLabel, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+                            Text("${story.timeLabel} · ${story.fontStyle.label}", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
                         }
                     }
-                    Surface(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable { onClose() },
-                        color = Color.Black.copy(alpha = 0.45f)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Fechar momento", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (story.isMine) {
+                            Surface(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onDelete(story.id) },
+                                color = Color.Black.copy(alpha = 0.45f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        androidx.compose.material.icons.Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Apagar momento",
+                                        tint = Color(0xFFFB7185),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable { onClose() },
+                            color = Color.Black.copy(alpha = 0.45f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Fechar momento", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
+            // Center Full-Screen Styled Status Text (WhatsApp / Telegram style)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                StatusStyledTextBox(
                     text = story.caption,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                    fontStyle = story.fontStyle,
+                    textAlign = story.textAlign,
+                    textSize = story.textSize,
+                    textHighlight = story.textHighlight
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (replyText.isEmpty()) {
-                            Text("Responder ao momento...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
-                        }
-                        BasicTextField(
-                            value = replyText,
-                            onValueChange = { replyText = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                            cursorBrush = SolidColor(Color.White),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    if (replyText.isEmpty()) {
+                        Text("Responder ao momento...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.72f))
                     }
-                    Surface(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                if (replyText.isNotBlank()) {
-                                    onReply(replyText)
-                                    replyText = ""
-                                }
-                            },
-                        color = Color(0xFF4F5BFF)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar resposta", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
+                    BasicTextField(
+                        value = replyText,
+                        onValueChange = { replyText = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                        cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            if (replyText.isNotBlank()) {
+                                onReply(replyText)
+                                replyText = ""
+                            }
+                        },
+                    color = Color(0xFF4F5BFF)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar resposta", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
             }

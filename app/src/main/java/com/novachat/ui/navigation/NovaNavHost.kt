@@ -521,7 +521,10 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
         }
 
         if (uiState.publishStatusDialogOpen) {
-            PublishStatusDialog(
+            com.novachat.ui.components.StatusComposerOverlay(
+                isPublishing = uiState.statusPublishing,
+                errorMessage = uiState.statusError,
+                onClearError = viewModel::clearStatusError,
                 onDismiss = { viewModel.setPublishStatusDialogOpen(false) },
                 onPublish = viewModel::publishStatus
             )
@@ -560,7 +563,8 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                 activeIndex = storyIdx,
                 onStep = viewModel::stepStory,
                 onClose = viewModel::closeStory,
-                onReply = viewModel::sendStoryReply
+                onReply = viewModel::sendStoryReply,
+                onDelete = viewModel::deleteStatus
             )
         }
 

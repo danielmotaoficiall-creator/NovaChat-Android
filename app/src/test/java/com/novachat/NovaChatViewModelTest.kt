@@ -426,6 +426,28 @@ class NovaChatViewModelTest {
         vm.setConversationMuted(convBruno, false, "Notificações reativadas")
         assertTrue(convBruno !in vm.uiState.value.mutedChatIds)
 
+        // 4c. Status Studio: differentiated background + font/align/size/highlight + immediate visibility + delete
+        vm.publishStatus(
+            caption = "Novo visual do Status!",
+            artKind = ArtKind.AURORA,
+            fontStyle = com.novachat.model.StatusFontStyle.MANUSCRITA,
+            textAlign = com.novachat.model.StatusTextAlign.RIGHT,
+            textSize = com.novachat.model.StatusTextSize.LARGE,
+            textHighlight = com.novachat.model.StatusTextHighlight.LIGHT_PILL
+        )
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.stories.size)
+        val st = vm.uiState.value.stories.first()
+        assertEquals(ArtKind.AURORA, st.art)
+        assertEquals(com.novachat.model.StatusFontStyle.MANUSCRITA, st.fontStyle)
+        assertEquals(com.novachat.model.StatusTextAlign.RIGHT, st.textAlign)
+        assertEquals(com.novachat.model.StatusTextSize.LARGE, st.textSize)
+        assertEquals(com.novachat.model.StatusTextHighlight.LIGHT_PILL, st.textHighlight)
+        assertTrue(st.isMine)
+        vm.deleteStatus(st.id)
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.stories.size)
+
         // 5. Account deletion rejects wrong password and succeeds with right password
         var deletedCallback = false
         vm.deleteAccount("SenhaIncorreta") { deletedCallback = true }
@@ -672,10 +694,35 @@ private class FakeNovaRepository : NovaRepository {
 
     override fun observeStatuses(): Flow<List<StatusRecord>> = statusesFlow
 
-    override suspend fun publishStatus(me: UserProfile, caption: String, artKind: ArtKind): Result<Unit> {
-        statusesFlow.value = listOf(
-            StatusRecord("st_${statusesFlow.value.size + 1}", me.uid, me.displayName, me.handle, caption, artKind, 6_000L, 90_000_000L)
-        ) + statusesFlow.value
+    override suspend fun publishStatus(
+        me: UserProfile,
+        caption: String,
+        artKind: ArtKind,
+        fontStyle: com.novachat.model.StatusFontStyle,
+        textAlign: com.novachat.model.StatusTextAlign,
+        textSize: com.novachat.model.StatusTextSize,
+        textHighlight: com.novachat.model.StatusTextHighlight
+    ): Result<StatusRecord> {
+        val record = StatusRecord(
+            id = "st_${statusesFlow.value.size + 1}",
+            authorUid = me.uid,
+            authorName = me.displayName,
+            authorHandle = me.handle,
+            caption = caption.trim(),
+            artKind = artKind,
+            fontStyle = fontStyle,
+            textAlign = textAlign,
+            textSize = textSize,
+            textHighlight = textHighlight,
+            createdAt = 6_000L + statusesFlow.value.size,
+            expiresAt = Long.MAX_VALUE
+        )
+        statusesFlow.value = listOf(record) + statusesFlow.value
+        return Result.success(record)
+    }
+
+    override suspend fun deleteStatus(statusId: String): Result<Unit> {
+        statusesFlow.value = statusesFlow.value.filterNot { it.id == statusId }
         return Result.success(Unit)
     }
 
