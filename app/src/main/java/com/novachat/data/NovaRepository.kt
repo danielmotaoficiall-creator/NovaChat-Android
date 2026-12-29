@@ -26,6 +26,9 @@ data class UserProfile(
     val avatarEndHex: Long,
     val avatarPhotoBytes: ByteArray? = null,
     val blockedUids: Set<String> = emptySet(),
+    val hideOnlineStatus: Boolean = false,
+    val hideReadReceipts: Boolean = false,
+    val avatarVisibility: com.novachat.model.AvatarVisibility = com.novachat.model.AvatarVisibility.EVERYONE,
     val createdAt: Long,
     val lastSeenAt: Long
 ) {
@@ -41,6 +44,9 @@ data class UserProfile(
             avatarStartHex == other.avatarStartHex &&
             avatarEndHex == other.avatarEndHex &&
             blockedUids == other.blockedUids &&
+            hideOnlineStatus == other.hideOnlineStatus &&
+            hideReadReceipts == other.hideReadReceipts &&
+            avatarVisibility == other.avatarVisibility &&
             createdAt == other.createdAt &&
             lastSeenAt == other.lastSeenAt &&
             (avatarPhotoBytes === other.avatarPhotoBytes || (avatarPhotoBytes != null && other.avatarPhotoBytes != null && avatarPhotoBytes.contentEquals(other.avatarPhotoBytes)))
@@ -53,6 +59,9 @@ data class UserProfile(
         result = 31 * result + bio.hashCode()
         result = 31 * result + presence.hashCode()
         result = 31 * result + blockedUids.hashCode()
+        result = 31 * result + hideOnlineStatus.hashCode()
+        result = 31 * result + hideReadReceipts.hashCode()
+        result = 31 * result + avatarVisibility.hashCode()
         result = 31 * result + (avatarPhotoBytes?.size ?: 0)
         return result
     }
@@ -77,6 +86,7 @@ data class ConversationRecord(
     val pinnedMessageId: String? = null,
     val pinnedMessageText: String? = null,
     val pinnedMessageSender: String? = null,
+    val disappearingSeconds: Long = 0L,
     val createdAt: Long
 ) {
     override fun equals(other: Any?): Boolean {
@@ -98,6 +108,7 @@ data class ConversationRecord(
             pinnedMessageId == other.pinnedMessageId &&
             pinnedMessageText == other.pinnedMessageText &&
             pinnedMessageSender == other.pinnedMessageSender &&
+            disappearingSeconds == other.disappearingSeconds &&
             createdAt == other.createdAt &&
             (avatarPhotoBytes === other.avatarPhotoBytes || (avatarPhotoBytes != null && other.avatarPhotoBytes != null && avatarPhotoBytes.contentEquals(other.avatarPhotoBytes)))
     }
@@ -107,6 +118,7 @@ data class ConversationRecord(
         result = 31 * result + title.hashCode()
         result = 31 * result + participantIds.hashCode()
         result = 31 * result + lastMessageAt.hashCode()
+        result = 31 * result + disappearingSeconds.hashCode()
         result = 31 * result + (avatarPhotoBytes?.size ?: 0)
         return result
     }
@@ -151,6 +163,7 @@ data class MessageRecord(
     val replyToPreview: String? = null,
     val reactions: Map<String, String> = emptyMap(),
     val editedAt: Long = 0L,
+    val expiresAt: Long = 0L,
     val createdAt: Long
 ) {
     override fun equals(other: Any?): Boolean {
@@ -173,6 +186,7 @@ data class MessageRecord(
             replyToId == other.replyToId &&
             reactions == other.reactions &&
             editedAt == other.editedAt &&
+            expiresAt == other.expiresAt &&
             createdAt == other.createdAt &&
             (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
             (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
@@ -184,6 +198,7 @@ data class MessageRecord(
         result = 31 * result + messageType.hashCode()
         result = 31 * result + reactions.hashCode()
         result = 31 * result + editedAt.hashCode()
+        result = 31 * result + expiresAt.hashCode()
         result = 31 * result + createdAt.hashCode()
         return result
     }
@@ -293,6 +308,12 @@ interface NovaRepository {
         removeAvatar: Boolean = false
     ): Result<Unit>
     suspend fun updateBlockedUsers(uid: String, blockedUids: Set<String>): Result<Unit>
+    suspend fun updatePrivacySettings(
+        uid: String,
+        hideOnlineStatus: Boolean,
+        hideReadReceipts: Boolean,
+        avatarVisibility: com.novachat.model.AvatarVisibility
+    ): Result<Unit>
 
     fun observeConversations(uid: String): Flow<List<ConversationRecord>>
     suspend fun getOrCreateDirectConversation(me: UserProfile, other: UserProfile): Result<String>
@@ -340,6 +361,12 @@ interface NovaRepository {
         previewText: String?,
         senderName: String?
     ): Result<Unit>
+    suspend fun setDisappearingTimer(
+        conversationId: String,
+        actorUid: String,
+        actorName: String,
+        seconds: Long
+    ): Result<Unit>
 
     fun observeMessages(conversationId: String): Flow<List<MessageRecord>>
     suspend fun fetchMessagesForBackup(conversationId: String): List<MessageRecord>
@@ -347,13 +374,15 @@ interface NovaRepository {
         conversationId: String,
         me: UserProfile,
         text: String,
-        replyTo: ReplyReference?
+        replyTo: ReplyReference?,
+        expiresAt: Long = 0L
     ): Result<Unit>
     suspend fun sendAttachmentMessage(
         conversationId: String,
         me: UserProfile,
         payload: AttachmentPayload,
-        replyTo: ReplyReference?
+        replyTo: ReplyReference?,
+        expiresAt: Long = 0L
     ): Result<Unit>
     suspend fun downloadMessageMedia(
         conversationId: String,

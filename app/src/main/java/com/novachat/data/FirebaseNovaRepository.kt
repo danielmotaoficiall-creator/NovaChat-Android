@@ -345,6 +345,27 @@ class FirebaseNovaRepository(
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
+    override suspend fun updatePrivacySettings(
+        uid: String,
+        hideOnlineStatus: Boolean,
+        hideReadReceipts: Boolean,
+        avatarVisibility: com.novachat.model.AvatarVisibility
+    ): Result<Unit> = runCatching {
+        val ref = db.collection("users").document(uid)
+        try {
+            ref.update(
+                mapOf(
+                    "hideOnlineStatus" to hideOnlineStatus,
+                    "hideReadReceipts" to hideReadReceipts,
+                    "avatarVisibility" to avatarVisibility.name
+                )
+            ).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        }
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
     override fun observeConversations(uid: String): Flow<List<ConversationRecord>> = callbackFlow {
         val reg = db.collection("conversations")
             .whereArrayContains("participantIds", uid)
@@ -662,6 +683,35 @@ class FirebaseNovaRepository(
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
+    override suspend fun setDisappearingTimer(
+        conversationId: String,
+        actorUid: String,
+        actorName: String,
+        seconds: Long
+    ): Result<Unit> = runCatching {
+        if (conversationId.isBlank()) return@runCatching
+        val timer = com.novachat.model.DisappearingTimer.fromSeconds(seconds)
+        val preview = if (timer == com.novachat.model.DisappearingTimer.OFF) {
+            "$actorName desativou as mensagens temporárias"
+        } else {
+            "⏱ $actorName ativou mensagens temporárias (${timer.label})"
+        }
+        val now = System.currentTimeMillis()
+        try {
+            db.collection("conversations").document(conversationId).update(
+                mapOf(
+                    "disappearingSeconds" to timer.seconds,
+                    "lastMessageText" to preview.take(480),
+                    "lastMessageSenderId" to actorUid,
+                    "lastMessageAt" to now
+                )
+            ).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        }
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
     override fun observeMessages(conversationId: String): Flow<List<MessageRecord>> = callbackFlow {
         val reg = db.collection("conversations")
             .document(conversationId)
@@ -692,7 +742,8 @@ class FirebaseNovaRepository(
         conversationId: String,
         me: UserProfile,
         text: String,
-        replyTo: ReplyReference?
+        replyTo: ReplyReference?,
+        expiresAt: Long
     ): Result<Unit> = runCatching {
         val cleanText = text.trim()
         val now = System.currentTimeMillis()
@@ -708,6 +759,9 @@ class FirebaseNovaRepository(
             "reactions" to emptyMap<String, String>(),
             "createdAt" to now
         )
+        if (expiresAt > 0L) {
+            msgData["expiresAt"] = expiresAt
+        }
         if (replyTo != null) {
             msgData["replyToId"] = replyTo.messageId
             msgData["replyToSender"] = replyTo.senderName
@@ -732,7 +786,8 @@ class FirebaseNovaRepository(
         conversationId: String,
         me: UserProfile,
         payload: AttachmentPayload,
-        replyTo: ReplyReference?
+        replyTo: ReplyReference?,
+        expiresAt: Long
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
         val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -787,6 +842,9 @@ class FirebaseNovaRepository(
             "reactions" to emptyMap<String, String>(),
             "createdAt" to now
         )
+        if (expiresAt > 0L) {
+            msgData["expiresAt"] = expiresAt
+        }
         if (bytes != null && chunkCount == 0) {
             msgData["mediaData"] = Blob.fromBytes(bytes)
         }
@@ -1247,6 +1305,9 @@ class FirebaseNovaRepository(
             avatarEndHex = getLong("avatarEndHex") ?: fallbackAvatar.endColorHex,
             avatarPhotoBytes = getBlob("avatarPhoto")?.toBytes(),
             blockedUids = blocked,
+            hideOnlineStatus = getBoolean("hideOnlineStatus") ?: false,
+            hideReadReceipts = getBoolean("hideReadReceipts") ?: false,
+            avatarVisibility = com.novachat.model.AvatarVisibility.fromRaw(getString("avatarVisibility")),
             createdAt = getLong("createdAt") ?: 0L,
             lastSeenAt = getLong("lastSeenAt") ?: 0L
         )
@@ -1288,6 +1349,7 @@ class FirebaseNovaRepository(
             pinnedMessageId = getString("pinnedMessageId")?.takeIf { it.isNotBlank() },
             pinnedMessageText = getString("pinnedMessageText")?.takeIf { it.isNotBlank() },
             pinnedMessageSender = getString("pinnedMessageSender")?.takeIf { it.isNotBlank() },
+            disappearingSeconds = getLong("disappearingSeconds") ?: 0L,
             createdAt = getLong("createdAt") ?: 0L
         )
     }
@@ -1325,6 +1387,7 @@ class FirebaseNovaRepository(
             replyToPreview = getString("replyToPreview"),
             reactions = reactions,
             editedAt = getLong("editedAt") ?: 0L,
+            expiresAt = getLong("expiresAt") ?: 0L,
             createdAt = getLong("createdAt") ?: 0L
         )
     }

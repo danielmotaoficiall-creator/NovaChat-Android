@@ -87,6 +87,7 @@ fun GroupDetailScreen(
     onRemoveMember: (groupId: String, targetUid: String, targetName: String) -> Unit,
     onToggleMemberAdmin: (groupId: String, targetUid: String, targetName: String, currentlyAdmin: Boolean) -> Unit,
     onLeaveGroup: (groupId: String) -> Unit,
+    onSetDisappearingTimer: (groupId: String, timer: com.novachat.model.DisappearingTimer) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val colors = NovaTheme.colors
@@ -113,6 +114,7 @@ fun GroupDetailScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showAddMembersDialog by remember { mutableStateOf(false) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
+    var showDisappearingDialog by remember { mutableStateOf(false) }
     var memberPendingRemove by remember { mutableStateOf<GroupMember?>(null) }
 
     val memberIds = remember(group.members) { group.members.map { it.id }.toSet() }
@@ -146,6 +148,14 @@ fun GroupDetailScreen(
                     showAddMembersDialog = false
                 }
             }
+        )
+    }
+
+    if (showDisappearingDialog) {
+        com.novachat.ui.components.DisappearingTimerDialog(
+            currentSeconds = group.disappearingSeconds,
+            onSelect = { timer -> onSetDisappearingTimer(group.id, timer) },
+            onDismiss = { showDisappearingDialog = false }
         )
     }
 
@@ -422,6 +432,35 @@ fun GroupDetailScreen(
                                 text = "Link de convite · Compartilhe para entrar no grupo",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.text3
+                            )
+                        }
+                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+                        val groupTimer = com.novachat.model.DisappearingTimer.fromSeconds(group.disappearingSeconds)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showDisappearingDialog = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Mensagens temporárias", style = MaterialTheme.typography.bodyLarge, color = colors.text1)
+                                Text(
+                                    text = if (groupTimer == com.novachat.model.DisappearingTimer.OFF) {
+                                        "Desativado · Toque para definir prazo"
+                                    } else {
+                                        "Novas mensagens somem após ${groupTimer.label}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (groupTimer == com.novachat.model.DisappearingTimer.OFF) colors.text3 else colors.accentText
+                                )
+                            }
+                            Text(
+                                text = groupTimer.shortLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (groupTimer == com.novachat.model.DisappearingTimer.OFF) colors.text3 else colors.accentText,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }

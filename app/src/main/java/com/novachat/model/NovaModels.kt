@@ -187,9 +187,11 @@ data class ChatMessage(
     val reaction: String? = null,
     val reactionCount: Int = 0,
     val likedByMe: Boolean = false,
-    val replyTo: ReplyReference? = null
+    val replyTo: ReplyReference? = null,
+    val expiresAtMs: Long = 0L
 ) {
     val isEdited: Boolean get() = editedAtMs > 0L
+    val isDisappearing: Boolean get() = expiresAtMs > 0L
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -218,6 +220,7 @@ data class ChatMessage(
             reactionCount == other.reactionCount &&
             likedByMe == other.likedByMe &&
             replyTo == other.replyTo &&
+            expiresAtMs == other.expiresAtMs &&
             (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
             (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
     }
@@ -236,6 +239,7 @@ data class ChatMessage(
         result = 31 * result + (reaction?.hashCode() ?: 0)
         result = 31 * result + reactionCount
         result = 31 * result + likedByMe.hashCode()
+        result = 31 * result + expiresAtMs.hashCode()
         result = 31 * result + (mediaBytes?.size ?: 0)
         result = 31 * result + (mediaThumbBytes?.size ?: 0)
         return result
@@ -263,6 +267,7 @@ data class ChatThread(
     val pinnedMessageId: String? = null,
     val pinnedMessageText: String? = null,
     val pinnedMessageSender: String? = null,
+    val disappearingSeconds: Long = 0L,
     val messages: List<ChatMessage>
 )
 
@@ -395,8 +400,44 @@ data class GroupDetail(
     val description: String,
     val inviteLink: String,
     val isMeAdmin: Boolean = false,
+    val disappearingSeconds: Long = 0L,
     val members: List<GroupMember>
 )
+
+enum class AppLockTimeout(val seconds: Long, val label: String) {
+    IMMEDIATE(0L, "Imediatamente"),
+    ONE_MIN(60L, "Após 1 minuto"),
+    FIVE_MIN(300L, "Após 5 minutos"),
+    FIFTEEN_MIN(900L, "Após 15 minutos");
+
+    companion object {
+        fun fromSeconds(seconds: Long): AppLockTimeout =
+            entries.firstOrNull { it.seconds == seconds } ?: ONE_MIN
+    }
+}
+
+enum class AvatarVisibility(val label: String, val subtitle: String) {
+    EVERYONE("Todos", "Qualquer usuário pode ver sua foto"),
+    CONTACTS("Meus contatos", "Apenas pessoas com conversa ativa"),
+    NOBODY("Ninguém", "Ocultar sua foto para outros usuários");
+
+    companion object {
+        fun fromRaw(raw: String?): AvatarVisibility =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: EVERYONE
+    }
+}
+
+enum class DisappearingTimer(val seconds: Long, val label: String, val shortLabel: String) {
+    OFF(0L, "Desativado", "Off"),
+    HOURS_24(86_400L, "24 horas", "24h"),
+    DAYS_7(604_800L, "7 dias", "7d"),
+    DAYS_90(7_776_000L, "90 dias", "90d");
+
+    companion object {
+        fun fromSeconds(seconds: Long): DisappearingTimer =
+            entries.firstOrNull { it.seconds == seconds } ?: OFF
+    }
+}
 
 @Immutable
 data class MediaPhoto(

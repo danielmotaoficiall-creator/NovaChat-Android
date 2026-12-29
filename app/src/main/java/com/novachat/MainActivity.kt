@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +62,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(uiState.blockScreenshots, uiState.isAppLocked) {
+                if (uiState.blockScreenshots || uiState.isAppLocked) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
             LaunchedEffect(isLight) {
                 val barStyle = if (isLight) {
                     SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -85,10 +94,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         NovaForegroundTracker.isAppInForeground = true
+        viewModel.onAppForegrounded()
     }
 
     override fun onStop() {
         NovaForegroundTracker.isAppInForeground = false
+        viewModel.onAppBackgrounded()
         super.onStop()
     }
 

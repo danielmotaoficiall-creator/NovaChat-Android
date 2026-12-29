@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
@@ -145,6 +146,7 @@ fun ChatDetailScreen(
     onOpenMedia: () -> Unit,
     onSetMuteOption: (conversationId: String, muted: Boolean, summary: String) -> Unit,
     onToggleBlockUser: (targetUid: String, displayName: String) -> Unit,
+    onSetDisappearingTimer: (conversationId: String, timer: com.novachat.model.DisappearingTimer) -> Unit,
     onStartCall: (CallMediaType) -> Unit,
     onComposerChange: (String) -> Unit,
     onSendMessage: () -> Unit,
@@ -175,6 +177,7 @@ fun ChatDetailScreen(
 
     var showAttachmentDialog by remember { mutableStateOf(false) }
     var showContactDialog by remember { mutableStateOf(false) }
+    var showDisappearingDialog by remember { mutableStateOf(false) }
     var sharingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var isProcessingAttachment by remember { mutableStateOf(false) }
     var pendingCameraAction by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
@@ -545,6 +548,14 @@ fun ChatDetailScreen(
         )
     }
 
+    if (showDisappearingDialog) {
+        com.novachat.ui.components.DisappearingTimerDialog(
+            currentSeconds = chat.disappearingSeconds,
+            onSelect = { timer -> onSetDisappearingTimer(chat.id, timer) },
+            onDismiss = { showDisappearingDialog = false }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -664,6 +675,18 @@ fun ChatDetailScreen(
                                         onClick = onOpenMedia
                                     )
                                 )
+                                val currentTimer = com.novachat.model.DisappearingTimer.fromSeconds(chat.disappearingSeconds)
+                                add(
+                                    com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                        label = if (currentTimer == com.novachat.model.DisappearingTimer.OFF) {
+                                            "Mensagens temporárias"
+                                        } else {
+                                            "Temporárias (${currentTimer.shortLabel})"
+                                        },
+                                        icon = androidx.compose.material.icons.Icons.Outlined.Timer,
+                                        onClick = { showDisappearingDialog = true }
+                                    )
+                                )
                                 add(
                                     com.novachat.ui.components.NovaAnchoredMenuEntry(
                                         label = if (isMuted) "Reativar som" else "Desativar som",
@@ -704,6 +727,44 @@ fun ChatDetailScreen(
             }
         }
         HorizontalDivider(color = colors.border)
+
+        // Active Disappearing Messages Banner
+        if (chat.disappearingSeconds > 0L) {
+            val activeTimer = com.novachat.model.DisappearingTimer.fromSeconds(chat.disappearingSeconds)
+            Surface(
+                color = colors.accentSoft,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showDisappearingDialog = true }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Outlined.Timer,
+                        contentDescription = null,
+                        tint = colors.accentText,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Mensagens temporárias ativas · somem após ${activeTimer.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.accentText,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Alterar",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.accentText,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            HorizontalDivider(color = colors.border)
+        }
 
         // Pinned Message Banner (WhatsApp / Telegram style)
         if (!chat.pinnedMessageId.isNullOrBlank() && !chat.pinnedMessageText.isNullOrBlank()) {

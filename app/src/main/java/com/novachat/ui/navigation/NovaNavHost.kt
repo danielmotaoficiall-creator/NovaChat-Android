@@ -278,6 +278,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     },
                     onSetMuteOption = viewModel::setConversationMuted,
                     onToggleBlockUser = viewModel::toggleBlockUser,
+                    onSetDisappearingTimer = viewModel::setDisappearingTimer,
                     onStartCall = { type ->
                         val chat = uiState.activeChat ?: return@ChatDetailScreen
                         val conv = uiState.conversations.firstOrNull { it.id == chat.id }
@@ -388,6 +389,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                             }
                         }
                     },
+                    onSetDisappearingTimer = viewModel::setDisappearingTimer,
                     onShowMessage = viewModel::showSnackbar
                 )
             }
@@ -484,6 +486,17 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onRefreshVerification = viewModel::refreshEmailVerification,
                     onSelectTheme = viewModel::setThemeMode,
                     onToggleReducedMotion = viewModel::toggleReducedMotion,
+                    onEnableAppLock = viewModel::enableAppLock,
+                    onDisableAppLock = viewModel::disableAppLock,
+                    onUpdateAppLockSettings = viewModel::updateAppLockSettings,
+                    onLockAppNow = viewModel::lockAppNow,
+                    onClearAppLockError = viewModel::clearAppLockError,
+                    onSetSendReadReceipts = viewModel::setSendReadReceipts,
+                    onSetShowTypingIndicator = viewModel::setShowTypingIndicator,
+                    onSetShowOnlineStatus = viewModel::setShowOnlineStatus,
+                    onSetAvatarVisibility = viewModel::setAvatarVisibility,
+                    onSetBlockScreenshots = viewModel::setBlockScreenshots,
+                    onToggleBlockUser = viewModel::toggleBlockUser,
                     onShowMessage = viewModel::showSnackbar,
                     onSignOut = {
                         viewModel.signOut {
@@ -644,5 +657,16 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             message = if (uiState.incomingBanner == null) uiState.snackbarMessage else null,
             modifier = Modifier.align(Alignment.TopCenter)
         )
+
+        if (uiState.isAuthenticated && uiState.isAppLocked) {
+            com.novachat.ui.components.AppLockOverlay(
+                userName = uiState.userName,
+                biometricEnabled = uiState.appLockBiometricEnabled,
+                errorMessage = uiState.appLockError,
+                onClearError = viewModel::clearAppLockError,
+                onSubmitPin = viewModel::unlockWithPin,
+                onBiometricUnlocked = viewModel::unlockWithBiometricSuccess
+            )
+        }
     }
 }

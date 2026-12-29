@@ -699,6 +699,138 @@ class NovaChatViewModelTest {
         assertEquals(createdGroupId, vm.uiState.value.activeChatId)
         assertTrue(vm.uiState.value.chats.any { it.id == createdGroupId })
     }
+
+    @Test
+    fun packThreeAppLockPrivacyAndDisappearingMessagesWorkEndToEnd() = runTest {
+        // 1. Cryptographic PIN hashing (PBKDF2-HMAC-SHA256 + unique salt) & format validation
+        assertFalse(com.novachat.security.NovaAppLockManager.isValidPinFormat("123"))
+        assertFalse(com.novachat.security.NovaAppLockManager.isValidPinFormat("12a4"))
+        assertTrue(com.novachat.security.NovaAppLockManager.isValidPinFormat("2580"))
+        val digestA = com.novachat.security.NovaAppLockManager.hashPin("2580")
+        val digestB = com.novachat.security.NovaAppLockManager.hashPin("2580")
+        assertTrue(digestA.saltBase64 != digestB.saltBase64)
+        assertTrue(com.novachat.security.NovaAppLockManager.verifyPin("2580", digestA.hashBase64, digestA.saltBase64))
+        assertFalse(com.novachat.security.NovaAppLockManager.verifyPin("0000", digestA.hashBase64, digestA.saltBase64))
+
+        val repo = FakeNovaRepository()
+        val bruno = repo.signUp("Bruno Lima", "bruno_l", "bruno@novachat.dev", "NovaChat2026").getOrThrow()
+        repo.signOut()
+
+        val vm = NovaChatViewModel(repo)
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        // 2. App Lock enable, validation, auto-lock timeout, anti-brute-force lockout, PIN & biometric unlock, disable
+        var lockEnabledDone = false
+        vm.enableAppLock("12", "12", true, com.novachat.model.AppLockTimeout.ONE_MIN) { lockEnabledDone = true }
+        assertFalse(lockEnabledDone)
+        assertNotNull(vm.uiState.value.appLockError)
+
+        vm.enableAppLock("2580", "2581", true, com.novachat.model.AppLockTimeout.ONE_MIN) { lockEnabledDone = true }
+        assertFalse(lockEnabledDone)
+
+        vm.enableAppLock("2580", "2580", true, com.novachat.model.AppLockTimeout.ONE_MIN) { lockEnabledDone = true }
+        assertTrue(lockEnabledDone)
+        assertTrue(vm.uiState.value.appLockEnabled)
+        assertFalse(vm.uiState.value.isAppLocked)
+
+        // Short background (< 60s) should NOT lock; >= 60s MUST lock
+        vm.onAppBackgrounded(nowMs = 10_000L)
+        vm.onAppForegrounded(nowMs = 40_000L)
+        assertFalse(vm.uiState.value.isAppLocked)
+
+        vm.onAppBackgrounded(nowMs = 10_000L)
+        vm.onAppForegrounded(nowMs = 75_000L)
+        assertTrue(vm.uiState.value.isAppLocked)
+
+        // 5 failed PIN attempts trigger 30s lockout
+        repeat(5) {
+            assertFalse(vm.unlockWithPin("9999", nowMs = 100_000L))
+        }
+        assertTrue(vm.uiState.value.appLockLockedUntilMs > 100_000L)
+        // Even correct PIN is rejected during cooldown
+        assertFalse(vm.unlockWithPin("2580", nowMs = 110_000L))
+        // After cooldown, correct PIN unlocks cleanly
+        assertTrue(vm.unlockWithPin("2580", nowMs = 140_000L))
+        assertFalse(vm.uiState.value.isAppLocked)
+
+        // Manual lock + biometric unlock + disable requires correct PIN
+        vm.lockAppNow()
+        assertTrue(vm.uiState.value.isAppLocked)
+        vm.unlockWithBiometricSuccess()
+        assertFalse(vm.uiState.value.isAppLocked)
+
+        var disabled = false
+        vm.disableAppLock("1111") { disabled = true }
+        assertFalse(disabled)
+        assertTrue(vm.uiState.value.appLockEnabled)
+
+        vm.disableAppLock("2580") { disabled = true }
+        assertTrue(disabled)
+        assertFalse(vm.uiState.value.appLockEnabled)
+
+        // 3. Privacy Controls (read receipts, typing indicator, online status, avatar visibility, screenshot block, blocked list)
+        vm.findAndOpenChatByHandle("bruno_l") {}
+        advanceUntilIdle()
+        val convId = vm.uiState.value.activeChatId
+
+        vm.setSendReadReceipts(false)
+        vm.setShowTypingIndicator(false)
+        vm.setShowOnlineStatus(false)
+        vm.setAvatarVisibility(com.novachat.model.AvatarVisibility.NOBODY)
+        vm.setBlockScreenshots(true)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.sendReadReceipts)
+        assertFalse(vm.uiState.value.showTypingIndicator)
+        assertFalse(vm.uiState.value.showOnlineStatus)
+        assertEquals(com.novachat.model.AvatarVisibility.NOBODY, vm.uiState.value.avatarVisibility)
+        assertTrue(vm.uiState.value.blockScreenshots)
+        assertFalse(vm.uiState.value.activeChat!!.online)
+
+        // Typing is suppressed when showTypingIndicator == false
+        vm.updateComposerText("Digitando em sigilo")
+        advanceUntilIdle()
+        assertEquals(0L, repo.findConversationRaw(convId)?.typingBy?.get(repo.anaProfile.uid) ?: 0L)
+
+        // Read checkmarks hidden when sendReadReceipts == false
+        vm.sendMessage()
+        advanceUntilIdle()
+        val sentMsg = vm.uiState.value.activeChat!!.messages.last()
+        repo.markConversationReadRemote(convId, bruno.uid, sentMsg.createdAtMs + 500L)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.activeChat!!.messages.last().isRead)
+
+        // Blocked contacts list exposes blocked peer for 1-tap unblock
+        vm.toggleBlockUser(bruno.uid, bruno.displayName)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.blockedContacts.size)
+        assertEquals(bruno.uid, vm.uiState.value.blockedContacts.first().id)
+        vm.toggleBlockUser(bruno.uid, bruno.displayName)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.blockedContacts.isEmpty())
+
+        // 4. Disappearing Messages: timer stamps expiresAt and hides already-expired messages
+        vm.setDisappearingTimer(convId, com.novachat.model.DisappearingTimer.HOURS_24)
+        advanceUntilIdle()
+        assertEquals(86_400L, vm.uiState.value.activeChat!!.disappearingSeconds)
+
+        vm.updateComposerText("Mensagem que some em 24h")
+        vm.sendMessage()
+        advanceUntilIdle()
+        val disappearingMsg = vm.uiState.value.activeChat!!.messages.last()
+        assertTrue(disappearingMsg.isDisappearing)
+        assertTrue(disappearingMsg.expiresAtMs > System.currentTimeMillis())
+
+        // Simulate an already-expired message in the same conversation -> must be filtered out of activeChat.messages
+        val visibleBefore = vm.uiState.value.activeChat!!.messages.size
+        repo.insertExpiredMessage(convId, bruno, "Mensagem antiga expirada", expiresAtMs = System.currentTimeMillis() - 5_000L)
+        advanceUntilIdle()
+        assertEquals(visibleBefore, vm.uiState.value.activeChat!!.messages.size)
+        assertFalse(vm.uiState.value.activeChat!!.messages.any { it.text == "Mensagem antiga expirada" })
+    }
 }
 
 private class FakeNovaRepository : NovaRepository {
@@ -825,6 +957,22 @@ private class FakeNovaRepository : NovaRepository {
     override suspend fun updateBlockedUsers(uid: String, blockedUids: Set<String>): Result<Unit> {
         usersFlow.value = usersFlow.value.map { u ->
             if (u.uid != uid) u else u.copy(blockedUids = blockedUids)
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun updatePrivacySettings(
+        uid: String,
+        hideOnlineStatus: Boolean,
+        hideReadReceipts: Boolean,
+        avatarVisibility: com.novachat.model.AvatarVisibility
+    ): Result<Unit> {
+        usersFlow.value = usersFlow.value.map { u ->
+            if (u.uid != uid) u else u.copy(
+                hideOnlineStatus = hideOnlineStatus,
+                hideReadReceipts = hideReadReceipts,
+                avatarVisibility = avatarVisibility
+            )
         }
         return Result.success(Unit)
     }
@@ -991,13 +1139,44 @@ private class FakeNovaRepository : NovaRepository {
         return Result.success(Unit)
     }
 
+    override suspend fun setDisappearingTimer(
+        conversationId: String,
+        actorUid: String,
+        actorName: String,
+        seconds: Long
+    ): Result<Unit> {
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != conversationId) c else c.copy(disappearingSeconds = seconds)
+        }
+        return Result.success(Unit)
+    }
+
+    fun insertExpiredMessage(conversationId: String, sender: UserProfile, text: String, expiresAtMs: Long) {
+        val cur = msgsFlow.value[conversationId].orEmpty()
+        val msg = MessageRecord(
+            id = "msg_exp_${cur.size + 1}",
+            senderId = sender.uid,
+            senderName = sender.displayName,
+            text = text,
+            expiresAt = expiresAtMs,
+            createdAt = 5_000L + cur.size
+        )
+        msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))
+    }
+
     override fun observeMessages(conversationId: String): Flow<List<MessageRecord>> =
         msgsFlow.map { it[conversationId].orEmpty() }
 
     override suspend fun fetchMessagesForBackup(conversationId: String): List<MessageRecord> =
         msgsFlow.value[conversationId].orEmpty()
 
-    override suspend fun sendMessage(conversationId: String, me: UserProfile, text: String, replyTo: ReplyReference?): Result<Unit> {
+    override suspend fun sendMessage(
+        conversationId: String,
+        me: UserProfile,
+        text: String,
+        replyTo: ReplyReference?,
+        expiresAt: Long
+    ): Result<Unit> {
         val cur = msgsFlow.value[conversationId].orEmpty()
         val ts = 5_000L + cur.size
         val msg = MessageRecord(
@@ -1008,6 +1187,7 @@ private class FakeNovaRepository : NovaRepository {
             replyToId = replyTo?.messageId,
             replyToSender = replyTo?.senderName,
             replyToPreview = replyTo?.preview,
+            expiresAt = expiresAt,
             createdAt = ts
         )
         msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))
@@ -1025,7 +1205,8 @@ private class FakeNovaRepository : NovaRepository {
         conversationId: String,
         me: UserProfile,
         payload: com.novachat.data.AttachmentPayload,
-        replyTo: ReplyReference?
+        replyTo: ReplyReference?,
+        expiresAt: Long
     ): Result<Unit> {
         val cur = msgsFlow.value[conversationId].orEmpty()
         val msg = MessageRecord(
@@ -1047,6 +1228,7 @@ private class FakeNovaRepository : NovaRepository {
             replyToId = replyTo?.messageId,
             replyToSender = replyTo?.senderName,
             replyToPreview = replyTo?.preview,
+            expiresAt = expiresAt,
             createdAt = 5_000L + cur.size
         )
         msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))

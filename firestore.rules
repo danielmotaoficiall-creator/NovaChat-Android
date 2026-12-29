@@ -13,7 +13,7 @@ function k(m,n,f){return m.diff(n).affectedKeys().hasOnly(f);}
 match /users/{id}{
 allow get:if a();
 allow create:if a()&&u()==id&&d().uid==u()&&s(d().displayName,2,40)&&h(d().handle)&&!('email' in d());
-allow update:if a()&&u()==id&&k(d(),r(),['displayName','bio','presence','lastSeenAt','avatarPhoto','email','blockedUids'])&&!('email' in d());
+allow update:if a()&&u()==id&&k(d(),r(),['displayName','bio','presence','lastSeenAt','avatarPhoto','email','blockedUids','hideOnlineStatus','hideReadReceipts','avatarVisibility'])&&!('email' in d());
 allow delete:if a()&&u()==id;
 }
 match /usernames/{n}{
@@ -25,7 +25,7 @@ match /conversations/{c}{
 allow get:if a()&&(resource==null||i(r())||r().type=='GROUP');
 allow list:if i(r());
 allow create:if i(d())&&d().id==c&&d().participantIds.size()>=2;
-allow update:if (i(r())&&k(d(),r(),['lastMessageText','lastMessageSenderId','lastMessageAt','readBy','typingBy','pinnedMessageId','pinnedMessageText','pinnedMessageSender']))||(r().type=='GROUP'&&((i(r())&&u() in r().adminIds)||(i(r())&&!(u() in d().participantIds)&&d().participantIds.size()==r().participantIds.size()-1&&r().participantIds.hasAll(d().participantIds)&&d().adminIds==r().adminIds&&k(d(),r(),['participantIds','adminIds','lastMessageText','lastMessageSenderId','lastMessageAt']))||(a()&&!(u() in r().participantIds)&&u() in d().participantIds&&d().participantIds.size()==r().participantIds.size()+1&&d().participantIds.hasAll(r().participantIds)&&k(d().participantNames,r().participantNames,[u()])&&k(d().participantHandles,r().participantHandles,[u()])&&k(d(),r(),['participantIds','participantNames','participantHandles','lastMessageText','lastMessageSenderId','lastMessageAt']))));
+allow update:if (i(r())&&k(d(),r(),['lastMessageText','lastMessageSenderId','lastMessageAt','readBy','typingBy','pinnedMessageId','pinnedMessageText','pinnedMessageSender','disappearingSeconds']))||(r().type=='GROUP'&&((i(r())&&u() in r().adminIds)||(i(r())&&!(u() in d().participantIds)&&d().participantIds.size()==r().participantIds.size()-1&&r().participantIds.hasAll(d().participantIds)&&d().adminIds==r().adminIds&&k(d(),r(),['participantIds','adminIds','lastMessageText','lastMessageSenderId','lastMessageAt']))||(a()&&!(u() in r().participantIds)&&u() in d().participantIds&&d().participantIds.size()==r().participantIds.size()+1&&d().participantIds.hasAll(r().participantIds)&&k(d().participantNames,r().participantNames,[u()])&&k(d().participantHandles,r().participantHandles,[u()])&&k(d(),r(),['participantIds','participantNames','participantHandles','lastMessageText','lastMessageSenderId','lastMessageAt']))));
 match /messages/{m}{
 allow read:if p(c);
 allow create:if p(c)&&d().id==m&&d().senderId==u()&&s(d().text,1,4000);

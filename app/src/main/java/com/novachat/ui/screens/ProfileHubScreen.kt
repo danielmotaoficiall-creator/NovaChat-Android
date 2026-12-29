@@ -24,16 +24,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SlowMotionVideo
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -69,12 +74,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.novachat.model.AppLockTimeout
+import com.novachat.model.AvatarVisibility
 import com.novachat.model.NovaThemeMode
 import com.novachat.model.UserPresence
 import com.novachat.state.NovaUiState
+import com.novachat.ui.components.AppLockSettingsDialog
 import com.novachat.ui.components.AvatarBadge
 import com.novachat.ui.components.BackupDialogMode
 import com.novachat.ui.components.BackupRestoreDialog
+import com.novachat.ui.components.BlockedContactsDialog
 import com.novachat.ui.components.DeleteAccountDialog
 import com.novachat.ui.components.EditProfileDialog
 import com.novachat.ui.components.NovaAnchoredMenu
@@ -100,6 +109,17 @@ fun ProfileHubScreen(
     onRefreshVerification: () -> Unit,
     onSelectTheme: (NovaThemeMode) -> Unit,
     onToggleReducedMotion: () -> Unit,
+    onEnableAppLock: (pin: String, confirmPin: String, biometric: Boolean, timeout: AppLockTimeout, onDone: () -> Unit) -> Unit,
+    onDisableAppLock: (currentPin: String, onDone: () -> Unit) -> Unit,
+    onUpdateAppLockSettings: (biometric: Boolean?, timeout: AppLockTimeout?) -> Unit,
+    onLockAppNow: () -> Unit,
+    onClearAppLockError: () -> Unit,
+    onSetSendReadReceipts: (Boolean) -> Unit,
+    onSetShowTypingIndicator: (Boolean) -> Unit,
+    onSetShowOnlineStatus: (Boolean) -> Unit,
+    onSetAvatarVisibility: (AvatarVisibility) -> Unit,
+    onSetBlockScreenshots: (Boolean) -> Unit,
+    onToggleBlockUser: (targetUid: String, displayName: String) -> Unit,
     onShowMessage: (String) -> Unit,
     onSignOut: () -> Unit,
     onDeleteAccount: (password: String) -> Unit
@@ -113,6 +133,8 @@ fun ProfileHubScreen(
     var backupDialogMode by remember { mutableStateOf<BackupDialogMode?>(null) }
     var pendingBackupPassword by remember { mutableStateOf<String?>(null) }
     var showDeleteAccount by remember { mutableStateOf(false) }
+    var showAppLockDialog by remember { mutableStateOf(false) }
+    var showBlockedContactsDialog by remember { mutableStateOf(false) }
 
     val createBackupFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -181,6 +203,29 @@ fun ProfileHubScreen(
             onConfirmDelete = { password ->
                 onDeleteAccount(password)
             }
+        )
+    }
+
+    if (showAppLockDialog) {
+        AppLockSettingsDialog(
+            enabled = uiState.appLockEnabled,
+            biometricEnabled = uiState.appLockBiometricEnabled,
+            timeout = uiState.appLockTimeout,
+            errorMessage = uiState.appLockError,
+            onClearError = onClearAppLockError,
+            onDismiss = { showAppLockDialog = false },
+            onEnableLock = onEnableAppLock,
+            onDisableLock = onDisableAppLock,
+            onUpdateSettings = onUpdateAppLockSettings,
+            onLockNow = onLockAppNow
+        )
+    }
+
+    if (showBlockedContactsDialog) {
+        BlockedContactsDialog(
+            blockedContacts = uiState.blockedContacts,
+            onUnblock = onToggleBlockUser,
+            onDismiss = { showBlockedContactsDialog = false }
         )
     }
 
@@ -655,10 +700,296 @@ fun ProfileHubScreen(
                 }
             }
 
+            // Security & Privacy Controls (Pack 3)
+            item(key = "security_privacy_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "SEGURANÇA & PRIVACIDADE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.text3,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surface1
+                    ) {
+                        Column {
+                            // 1. App Lock (Biometric / PIN)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showAppLockDialog = true }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(shape = CircleShape, color = if (uiState.appLockEnabled) colors.accentSoft else colors.surface2, modifier = Modifier.size(40.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                androidx.compose.material.icons.Icons.Outlined.Lock,
+                                                contentDescription = null,
+                                                tint = if (uiState.appLockEnabled) colors.accentText else colors.text2,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text("Bloqueio por Biometria / PIN", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                        Text(
+                                            text = if (uiState.appLockEnabled) {
+                                                "Ativado · ${uiState.appLockTimeout.label}"
+                                            } else {
+                                                "Desativado · Proteja suas conversas com PIN ou digital"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (uiState.appLockEnabled) colors.accentText else colors.text3
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (uiState.appLockEnabled) colors.accentSoft else colors.surface2
+                                ) {
+                                    Text(
+                                        text = if (uiState.appLockEnabled) "Gerenciar" else "Ativar",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (uiState.appLockEnabled) colors.accentText else colors.text1,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+
+                            // 2. Read Receipts
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSetSendReadReceipts(!uiState.sendReadReceipts) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(androidx.compose.material.icons.Icons.Outlined.DoneAll, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column {
+                                        Text("Recibos de leitura", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                        Text("Confirmar quando você lê mensagens 1:1", style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                                    }
+                                }
+                                Switch(
+                                    checked = uiState.sendReadReceipts,
+                                    onCheckedChange = onSetSendReadReceipts,
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent)
+                                )
+                            }
+
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+
+                            // 3. Typing indicator
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSetShowTypingIndicator(!uiState.showTypingIndicator) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Outlined.Edit, contentDescription = null, tint = colors.text2, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column {
+                                        Text("Indicador \"digitando...\"", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                        Text("Mostrar quando você está escrevendo", style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                                    }
+                                }
+                                Switch(
+                                    checked = uiState.showTypingIndicator,
+                                    onCheckedChange = onSetShowTypingIndicator,
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent)
+                                )
+                            }
+
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+
+                            // 4. Online status & Last seen
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSetShowOnlineStatus(!uiState.showOnlineStatus) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(androidx.compose.material.icons.Icons.Outlined.Visibility, contentDescription = null, tint = colors.online, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column {
+                                        Text("Online e visto por último", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                        Text("Exibir quando você está online agora", style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                                    }
+                                }
+                                Switch(
+                                    checked = uiState.showOnlineStatus,
+                                    onCheckedChange = onSetShowOnlineStatus,
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent)
+                                )
+                            }
+
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+
+                            // 5. Profile Photo Visibility
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(androidx.compose.material.icons.Icons.Outlined.AccountCircle, contentDescription = null, tint = colors.text2, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column {
+                                        Text("Foto de Perfil", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                        Text(uiState.avatarVisibility.subtitle, style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                                    }
+                                }
+                                Surface(shape = RoundedCornerShape(14.dp), color = colors.canvas) {
+                                    Row(modifier = Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        AvatarVisibility.entries.forEach { vis ->
+                                            val selected = uiState.avatarVisibility == vis
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (selected) colors.accent else Color.Transparent)
+                                                    .clickable { onSetAvatarVisibility(vis) }
+                                                    .padding(vertical = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = vis.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (selected) Color.White else colors.text2,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+
+                            // 6. Screenshot protection (FLAG_SECURE)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSetBlockScreenshots(!uiState.blockScreenshots) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column {
+                                        Text("Proteger capturas de tela", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                        Text("Bloqueia prints e prévia em apps recentes", style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                                    }
+                                }
+                                Switch(
+                                    checked = uiState.blockScreenshots,
+                                    onCheckedChange = onSetBlockScreenshots,
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent)
+                                )
+                            }
+
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+
+                            // 7. Blocked contacts management
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showBlockedContactsDialog = true }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(shape = CircleShape, color = colors.coralSoft, modifier = Modifier.size(40.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(androidx.compose.material.icons.Icons.Outlined.Block, contentDescription = null, tint = colors.coral, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column {
+                                        Text("Contatos bloqueados", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                        Text(
+                                            text = when (uiState.blockedContacts.size) {
+                                                0 -> "Nenhum contato bloqueado"
+                                                1 -> "1 contato bloqueado · Toque para gerenciar"
+                                                else -> "${uiState.blockedContacts.size} contatos bloqueados · Toque para gerenciar"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.text3
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = uiState.blockedContacts.size.toString(),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (uiState.blockedContacts.isNotEmpty()) colors.coral else colors.text3,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Security Info, Sign Out & Account Deletion
             item(key = "security_and_logout") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("PRIVACIDADE E CONTA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 6.dp))
+                    Text("CONTA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 6.dp))
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = colors.surface1
@@ -692,7 +1023,7 @@ fun ProfileHubScreen(
                                 }
                                 Column {
                                     Text("Idioma", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                    Text("Português (Brasil) · NovaChat v2.9", style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                                    Text("Português (Brasil) · NovaChat v2.10", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                                 }
                             }
                         }
