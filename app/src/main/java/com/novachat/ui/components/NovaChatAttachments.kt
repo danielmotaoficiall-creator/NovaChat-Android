@@ -429,6 +429,8 @@ fun RichMessageContent(
     onOpenImage: (ChatMessage) -> Unit,
     onOpenVideo: (ChatMessage) -> Unit,
     onToggleAudio: (ChatMessage) -> Unit,
+    onCycleAudioSpeed: () -> Unit = {},
+    onSeekAudio: (ChatMessage, Float) -> Unit = { _, _ -> },
     onOpenDocument: (ChatMessage) -> Unit,
     onContactAction: (ChatMessage) -> Unit,
     onDoubleTapLike: () -> Unit = {},
@@ -555,6 +557,11 @@ fun RichMessageContent(
             } else {
                 NovaMediaHelper.formatDuration(msg.mediaDurationMs)
             }
+            val speedLabel = when {
+                voicePlayback.playbackSpeed >= 1.9f -> "2x"
+                voicePlayback.playbackSpeed >= 1.4f -> "1.5x"
+                else -> "1x"
+            }
             val waveHeights = remember(msg.id) {
                 val seed = msg.id.hashCode()
                 List(22) { idx ->
@@ -564,7 +571,7 @@ fun RichMessageContent(
             }
             Row(
                 modifier = Modifier
-                    .width(236.dp)
+                    .width(248.dp)
                     .combinedClickable(
                         onClick = { onToggleAudio(msg) },
                         onDoubleClick = onDoubleTapLike,
@@ -601,7 +608,7 @@ fun RichMessageContent(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().height(26.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         waveHeights.forEachIndexed { idx, h ->
@@ -609,25 +616,60 @@ fun RichMessageContent(
                             val active = frac <= progress
                             Box(
                                 modifier = Modifier
-                                    .width(3.dp)
-                                    .height(h.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            active && msg.fromMe -> Color.White
-                                            active -> colors.accentText
-                                            msg.fromMe -> Color.White.copy(alpha = 0.4f)
-                                            else -> colors.text3.copy(alpha = 0.45f)
-                                        }
-                                    )
-                            )
+                                    .weight(1f)
+                                    .height(26.dp)
+                                    .then(
+                                        if (isThis) {
+                                            Modifier.clickable { onSeekAudio(msg, frac) }
+                                        } else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(h.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                active && msg.fromMe -> Color.White
+                                                active -> colors.accentText
+                                                msg.fromMe -> Color.White.copy(alpha = 0.4f)
+                                                else -> colors.text3.copy(alpha = 0.45f)
+                                            }
+                                        )
+                                )
+                            }
                         }
                     }
-                    Text(
-                        text = "🎤 $timeLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = secondaryTextColor
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "🎤 $timeLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = secondaryTextColor
+                        )
+                        if (isThis) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (msg.fromMe) Color.White.copy(alpha = 0.24f) else colors.accent.copy(alpha = 0.20f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onCycleAudioSpeed() }
+                            ) {
+                                Text(
+                                    text = speedLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (msg.fromMe) Color.White else colors.accentText,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

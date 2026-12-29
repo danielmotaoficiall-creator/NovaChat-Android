@@ -460,6 +460,111 @@ class NovaChatViewModelTest {
         assertTrue(deletedCallback)
         assertTrue(!vm.uiState.value.isAuthenticated)
     }
+
+    @Test
+    fun packOneReadReceiptsTypingEditPinArchiveAndBlockWorkEndToEnd() = runTest {
+        val repo = FakeNovaRepository()
+        // Create two peer contacts before Ana signs in
+        val bruno = repo.signUp("Bruno Lima", "bruno_l", "bruno@novachat.dev", "NovaChat2026").getOrThrow()
+        val carla = repo.signUp("Carla Dias", "carla_d", "carla@novachat.dev", "NovaChat2026").getOrThrow()
+        repo.signOut()
+
+        val vm = NovaChatViewModel(repo)
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        // Open two conversations
+        vm.findAndOpenChatByHandle("carla_d") {}
+        advanceUntilIdle()
+        val carlaConvId = vm.uiState.value.activeChatId
+
+        vm.findAndOpenChatByHandle("bruno_l") {}
+        advanceUntilIdle()
+        val brunoConvId = vm.uiState.value.activeChatId
+
+        // 1. Send message -> initially unread (single check ✓)
+        vm.updateComposerText("Primeira versão")
+        vm.sendMessage()
+        advanceUntilIdle()
+        val sentMsg = vm.uiState.value.activeChat!!.messages.first()
+        assertFalse(sentMsg.isRead)
+        assertFalse(sentMsg.isEdited)
+
+        // Peer reads conversation -> double check ✓✓ becomes true
+        repo.markConversationReadRemote(brunoConvId, bruno.uid, sentMsg.createdAtMs + 100L)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.activeChat!!.messages.first().isRead)
+        assertTrue(vm.uiState.value.activeChat!!.lastFromMeRead)
+
+        // 2. Typing indicator from peer appears in real time
+        repo.setTypingStatus(brunoConvId, bruno.uid, true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.activeChat!!.typing)
+        assertEquals("digitando...", vm.uiState.value.activeChat!!.typingLabel)
+
+        repo.setTypingStatus(brunoConvId, bruno.uid, false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.activeChat!!.typing)
+
+        // 3. Edit own message -> text updates and isEdited == true
+        vm.startEditMessage(vm.uiState.value.activeChat!!.messages.first())
+        assertTrue(vm.uiState.value.isEditingMessage)
+        vm.updateComposerText("Versão editada com sucesso")
+        vm.sendMessage()
+        advanceUntilIdle()
+        val editedMsg = vm.uiState.value.activeChat!!.messages.first()
+        assertEquals("Versão editada com sucesso", editedMsg.text)
+        assertTrue(editedMsg.isEdited)
+        assertFalse(vm.uiState.value.isEditingMessage)
+
+        // 4. Pin and unpin message
+        vm.togglePinMessage(editedMsg)
+        advanceUntilIdle()
+        assertEquals(editedMsg.id, vm.uiState.value.activeChat!!.pinnedMessageId)
+        assertEquals("Versão editada com sucesso", vm.uiState.value.activeChat!!.pinnedMessageText)
+
+        vm.unpinActiveConversationMessage()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.activeChat!!.pinnedMessageId)
+
+        // 5. Pin conversation (moves to top) & archive conversation
+        vm.togglePinChat(carlaConvId)
+        advanceUntilIdle()
+        assertEquals(carlaConvId, vm.uiState.value.chats.first().id)
+        assertTrue(vm.uiState.value.chats.first().isPinned)
+
+        vm.toggleArchiveChat(carlaConvId)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.archivedChatsCount)
+        assertFalse(vm.uiState.value.pinnedChatIds.contains(carlaConvId))
+
+        // 6. Block user -> blocks sending messages and starting calls
+        vm.toggleBlockUser(bruno.uid, bruno.displayName)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isActiveDirectChatBlocked)
+
+        val countBeforeBlockedSend = vm.uiState.value.activeMessages.size
+        vm.updateComposerText("Não deveria enviar")
+        vm.sendMessage()
+        advanceUntilIdle()
+        assertEquals(countBeforeBlockedSend, vm.uiState.value.activeMessages.size)
+
+        vm.startCallWithUser(bruno.uid, bruno.displayName, vm.uiState.value.activeChat!!.avatar, CallMediaType.VOICE)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.activeCall)
+
+        // Unblock user -> sending works again
+        vm.toggleBlockUser(bruno.uid, bruno.displayName)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isActiveDirectChatBlocked)
+        vm.updateComposerText("Desbloqueado e funcionando!")
+        vm.sendMessage()
+        advanceUntilIdle()
+        assertEquals(countBeforeBlockedSend + 1, vm.uiState.value.activeMessages.size)
+        assertEquals(carla.uid, vm.uiState.value.allUsers.first { it.uid == carla.uid }.uid)
+    }
 }
 
 private class FakeNovaRepository : NovaRepository {
@@ -583,6 +688,13 @@ private class FakeNovaRepository : NovaRepository {
         return Result.success(Unit)
     }
 
+    override suspend fun updateBlockedUsers(uid: String, blockedUids: Set<String>): Result<Unit> {
+        usersFlow.value = usersFlow.value.map { u ->
+            if (u.uid != uid) u else u.copy(blockedUids = blockedUids)
+        }
+        return Result.success(Unit)
+    }
+
     override fun observeConversations(uid: String): Flow<List<ConversationRecord>> =
         convsFlow.map { list -> list.filter { uid in it.participantIds } }
 
@@ -614,6 +726,37 @@ private class FakeNovaRepository : NovaRepository {
         return Result.success(id)
     }
 
+    override suspend fun markConversationReadRemote(conversationId: String, uid: String, timestampMs: Long): Result<Unit> {
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != conversationId) c else c.copy(readBy = c.readBy + (uid to timestampMs))
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun setTypingStatus(conversationId: String, uid: String, typing: Boolean): Result<Unit> {
+        val ts = if (typing) System.currentTimeMillis() else 0L
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != conversationId) c else c.copy(typingBy = c.typingBy + (uid to ts))
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun pinMessage(
+        conversationId: String,
+        messageId: String?,
+        previewText: String?,
+        senderName: String?
+    ): Result<Unit> {
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != conversationId) c else c.copy(
+                pinnedMessageId = messageId,
+                pinnedMessageText = previewText,
+                pinnedMessageSender = senderName
+            )
+        }
+        return Result.success(Unit)
+    }
+
     override fun observeMessages(conversationId: String): Flow<List<MessageRecord>> =
         msgsFlow.map { it[conversationId].orEmpty() }
 
@@ -622,6 +765,7 @@ private class FakeNovaRepository : NovaRepository {
 
     override suspend fun sendMessage(conversationId: String, me: UserProfile, text: String, replyTo: ReplyReference?): Result<Unit> {
         val cur = msgsFlow.value[conversationId].orEmpty()
+        val ts = 5_000L + cur.size
         val msg = MessageRecord(
             id = "msg_${cur.size + 1}",
             senderId = me.uid,
@@ -630,9 +774,16 @@ private class FakeNovaRepository : NovaRepository {
             replyToId = replyTo?.messageId,
             replyToSender = replyTo?.senderName,
             replyToPreview = replyTo?.preview,
-            createdAt = 5_000L + cur.size
+            createdAt = ts
         )
         msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != conversationId) c else c.copy(
+                lastMessageText = text,
+                lastMessageSenderId = me.uid,
+                lastMessageAt = ts
+            )
+        }
         return Result.success(Unit)
     }
 
@@ -683,6 +834,25 @@ private class FakeNovaRepository : NovaRepository {
             }
         }
         msgsFlow.value = msgsFlow.value + (conversationId to cur)
+        return Result.success(Unit)
+    }
+
+    override suspend fun editMessage(
+        conversationId: String,
+        messageId: String,
+        newText: String,
+        updateConversationPreview: Boolean
+    ): Result<Unit> {
+        val now = System.currentTimeMillis()
+        val cur = msgsFlow.value[conversationId].orEmpty().map { m ->
+            if (m.id != messageId) m else m.copy(text = newText, editedAt = now)
+        }
+        msgsFlow.value = msgsFlow.value + (conversationId to cur)
+        if (updateConversationPreview) {
+            convsFlow.value = convsFlow.value.map { c ->
+                if (c.id != conversationId) c else c.copy(lastMessageText = newText)
+            }
+        }
         return Result.success(Unit)
     }
 

@@ -19,7 +19,8 @@ data class VoicePlaybackState(
     val isPlaying: Boolean = false,
     val progress: Float = 0f,
     val positionMs: Long = 0L,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f
 )
 
 class NovaVoiceRecorder {
@@ -102,9 +103,47 @@ class NovaVoiceRecorder {
 class NovaVoicePlayer {
     private var player: MediaPlayer? = null
     private var tickerJob: Job? = null
+    private var desiredSpeed: Float = 1.0f
 
     private val _state = MutableStateFlow(VoicePlaybackState())
     val state: StateFlow<VoicePlaybackState> = _state.asStateFlow()
+
+    fun cyclePlaybackSpeed(): Float {
+        val next = when {
+            desiredSpeed < 1.25f -> 1.5f
+            desiredSpeed < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        desiredSpeed = next
+        player?.let { mp ->
+            runCatching {
+                val wasPlaying = mp.isPlaying
+                mp.playbackParams = mp.playbackParams.setSpeed(next)
+                if (!wasPlaying && mp.isPlaying) {
+                    mp.pause()
+                }
+            }
+        }
+        _state.value = _state.value.copy(playbackSpeed = next)
+        return next
+    }
+
+    fun seekToFraction(messageId: String, fraction: Float) {
+        val current = _state.value
+        val mp = player ?: return
+        if (current.playingMessageId != messageId) return
+        val clamped = fraction.coerceIn(0f, 1f)
+        val dur = runCatching { mp.duration.toLong() }.getOrDefault(current.durationMs).coerceAtLeast(1L)
+        val targetMs = (dur * clamped).toLong().coerceIn(0L, dur)
+        runCatching {
+            mp.seekTo(targetMs.toInt())
+            _state.value = current.copy(
+                progress = clamped,
+                positionMs = targetMs,
+                durationMs = dur
+            )
+        }
+    }
 
     fun togglePlay(
         context: Context,
@@ -119,28 +158,36 @@ class NovaVoicePlayer {
             if (current.isPlaying) {
                 runCatching { activePlayer.pause() }
                 tickerJob?.cancel()
-                _state.value = current.copy(isPlaying = false)
+                _state.value = current.copy(isPlaying = false, playbackSpeed = desiredSpeed)
             } else {
-                runCatching { activePlayer.start() }
-                _state.value = current.copy(isPlaying = true)
+                runCatching {
+                    activePlayer.playbackParams = activePlayer.playbackParams.setSpeed(desiredSpeed)
+                    if (!activePlayer.isPlaying) activePlayer.start()
+                }
+                _state.value = current.copy(isPlaying = true, playbackSpeed = desiredSpeed)
                 startTicker(scope, messageId)
             }
             return
         }
 
-        stopAndRelease()
+        stopAndRelease(preserveSpeed = true)
         runCatching {
             val file = NovaMediaHelper.cacheFile(context, messageId, "voice_$messageId.m4a", "audio/mp4", bytes)
             val mp = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
                 prepare()
+                runCatching {
+                    if (desiredSpeed != 1.0f) {
+                        playbackParams = playbackParams.setSpeed(desiredSpeed)
+                    }
+                }
                 setOnCompletionListener {
                     tickerJob?.cancel()
-                    _state.value = VoicePlaybackState()
+                    _state.value = VoicePlaybackState(playbackSpeed = desiredSpeed)
                     runCatching { it.release() }
                     if (player === it) player = null
                 }
-                start()
+                if (!isPlaying) start()
             }
             player = mp
             val dur = mp.duration.toLong().coerceAtLeast(1L)
@@ -149,11 +196,12 @@ class NovaVoicePlayer {
                 isPlaying = true,
                 progress = 0f,
                 positionMs = 0L,
-                durationMs = dur
+                durationMs = dur,
+                playbackSpeed = desiredSpeed
             )
             startTicker(scope, messageId)
         }.onFailure {
-            stopAndRelease()
+            stopAndRelease(preserveSpeed = true)
             onError("Não foi possível reproduzir este áudio.")
         }
     }
@@ -172,14 +220,15 @@ class NovaVoicePlayer {
                     isPlaying = true,
                     progress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f),
                     positionMs = pos,
-                    durationMs = dur
+                    durationMs = dur,
+                    playbackSpeed = desiredSpeed
                 )
                 delay(80L)
             }
         }
     }
 
-    fun stopAndRelease() {
+    fun stopAndRelease(preserveSpeed: Boolean = false) {
         tickerJob?.cancel()
         tickerJob = null
         player?.let { mp ->
@@ -188,6 +237,7 @@ class NovaVoicePlayer {
             runCatching { mp.release() }
         }
         player = null
-        _state.value = VoicePlaybackState()
+        if (!preserveSpeed) desiredSpeed = 1.0f
+        _state.value = VoicePlaybackState(playbackSpeed = desiredSpeed)
     }
 }

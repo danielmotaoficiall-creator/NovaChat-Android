@@ -75,11 +75,16 @@ class NovaRealtimeService : Service() {
                     return@addSnapshotListener
                 }
 
+                val prefsStore = com.novachat.data.NovaChatPrefsStore(this@NovaRealtimeService)
+                val blockedUids = prefsStore.loadBlockedUsers(uid)
+                val mutedChatIds = prefsStore.loadMutedChats(uid)
+
                 for (doc in snap.documents) {
                     val senderId = doc.getString("lastMessageSenderId").orEmpty()
                     val lastAt = doc.getLong("lastMessageAt") ?: 0L
                     val text = doc.getString("lastMessageText").orEmpty()
                     if (senderId.isBlank() || senderId == uid || text.isBlank() || lastAt <= 0L) continue
+                    if (senderId in blockedUids || doc.id in mutedChatIds) continue
 
                     if (NovaForegroundTracker.shouldNotifyMessage(doc.id, lastAt)) {
                         @Suppress("UNCHECKED_CAST")
@@ -143,8 +148,10 @@ class NovaRealtimeService : Service() {
                 if (!initialCallsLoaded) {
                     initialCallsLoaded = true
                 }
+                val blockedUids = com.novachat.data.NovaChatPrefsStore(this@NovaRealtimeService).loadBlockedUsers(uid)
                 for (doc in snap.documents) {
                     val callId = doc.getString("id") ?: doc.id
+                    val callerUid = doc.getString("callerUid").orEmpty()
                     val calleeUid = doc.getString("calleeUid").orEmpty()
                     val callerName = doc.getString("callerName") ?: "Chamada"
                     val status = doc.getString("status").orEmpty()
@@ -152,6 +159,8 @@ class NovaRealtimeService : Service() {
                     val mediaType = runCatching {
                         CallMediaType.valueOf(doc.getString("mediaType") ?: CallMediaType.VOICE.name)
                     }.getOrDefault(CallMediaType.VOICE)
+
+                    if (callerUid in blockedUids) continue
 
                     if (calleeUid == uid && status == "RINGING" && (now - createdAt) in 0L..75_000L) {
                         if (NovaForegroundTracker.shouldNotifyCall(callId)) {

@@ -335,6 +335,16 @@ class FirebaseNovaRepository(
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
+    override suspend fun updateBlockedUsers(uid: String, blockedUids: Set<String>): Result<Unit> = runCatching {
+        val ref = db.collection("users").document(uid)
+        try {
+            ref.update("blockedUids", blockedUids.toList().take(200)).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        }
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
     override fun observeConversations(uid: String): Flow<List<ConversationRecord>> = callbackFlow {
         val reg = db.collection("conversations")
             .whereArrayContains("participantIds", uid)
@@ -401,6 +411,69 @@ class FirebaseNovaRepository(
         )
         db.collection("conversations").document(convId).set(payload).await()
         convId
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun markConversationReadRemote(
+        conversationId: String,
+        uid: String,
+        timestampMs: Long
+    ): Result<Unit> = runCatching {
+        if (conversationId.isBlank() || uid.isBlank()) return@runCatching
+        try {
+            db.collection("conversations")
+                .document(conversationId)
+                .update("readBy.$uid", timestampMs)
+                .await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        }
+        Unit
+    }
+
+    override suspend fun setTypingStatus(
+        conversationId: String,
+        uid: String,
+        typing: Boolean
+    ): Result<Unit> = runCatching {
+        if (conversationId.isBlank() || uid.isBlank()) return@runCatching
+        val ts = if (typing) System.currentTimeMillis() else 0L
+        try {
+            db.collection("conversations")
+                .document(conversationId)
+                .update("typingBy.$uid", ts)
+                .await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        }
+        Unit
+    }
+
+    override suspend fun pinMessage(
+        conversationId: String,
+        messageId: String?,
+        previewText: String?,
+        senderName: String?
+    ): Result<Unit> = runCatching {
+        if (conversationId.isBlank()) return@runCatching
+        val updates: Map<String, Any> = if (messageId.isNullOrBlank()) {
+            mapOf(
+                "pinnedMessageId" to FieldValue.delete(),
+                "pinnedMessageText" to FieldValue.delete(),
+                "pinnedMessageSender" to FieldValue.delete()
+            )
+        } else {
+            mapOf(
+                "pinnedMessageId" to messageId,
+                "pinnedMessageText" to previewText.orEmpty().trim().take(240),
+                "pinnedMessageSender" to senderName.orEmpty().trim().take(60)
+            )
+        }
+        try {
+            db.collection("conversations").document(conversationId).update(updates).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        }
+        Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
     override fun observeMessages(conversationId: String): Flow<List<MessageRecord>> = callbackFlow {
@@ -616,6 +689,30 @@ class FirebaseNovaRepository(
             }
             tx.update(msgRef, "reactions", updated)
         }.await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun editMessage(
+        conversationId: String,
+        messageId: String,
+        newText: String,
+        updateConversationPreview: Boolean
+    ): Result<Unit> = runCatching {
+        val clean = newText.trim()
+        val now = System.currentTimeMillis()
+        val convRef = db.collection("conversations").document(conversationId)
+        val msgRef = convRef.collection("messages").document(messageId)
+        msgRef.update(
+            mapOf(
+                "text" to clean,
+                "editedAt" to now
+            )
+        ).await()
+        if (updateConversationPreview) {
+            runCatching {
+                convRef.update("lastMessageText", clean.take(480)).await()
+            }
+        }
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
@@ -838,12 +935,19 @@ class FirebaseNovaRepository(
         }
     }
 
+    @Suppress("UNCHECKED_CAST")
     private fun DocumentSnapshot.toUserProfile(): UserProfile? {
         val uid = getString("uid") ?: return null
         val name = getString("displayName") ?: return null
         val handle = getString("handle") ?: return null
-        // Never expose another user's private email; only return the signed-in owner's own Auth email
-        val ownEmail = if (auth.currentUser?.uid == uid) auth.currentUser?.email.orEmpty() else ""
+        val isOwn = auth.currentUser?.uid == uid
+        // Never expose another user's private email or blocked list
+        val ownEmail = if (isOwn) auth.currentUser?.email.orEmpty() else ""
+        val blocked = if (isOwn) {
+            (get("blockedUids") as? List<*>)?.mapNotNull { it as? String }?.toSet().orEmpty()
+        } else {
+            emptySet()
+        }
         val bio = getString("bio") ?: ""
         val presence = UserPresence.fromRaw(getString("presence"))
         val fallbackAvatar = AuthValidator.avatarFor(name, uid)
@@ -857,6 +961,7 @@ class FirebaseNovaRepository(
             avatarStartHex = getLong("avatarStartHex") ?: fallbackAvatar.startColorHex,
             avatarEndHex = getLong("avatarEndHex") ?: fallbackAvatar.endColorHex,
             avatarPhotoBytes = getBlob("avatarPhoto")?.toBytes(),
+            blockedUids = blocked,
             createdAt = getLong("createdAt") ?: 0L,
             lastSeenAt = getLong("lastSeenAt") ?: 0L
         )
@@ -870,6 +975,16 @@ class FirebaseNovaRepository(
         val adminIds = (get("adminIds") as? List<String>) ?: emptyList()
         val names = (get("participantNames") as? Map<String, String>) ?: emptyMap()
         val handles = (get("participantHandles") as? Map<String, String>) ?: emptyMap()
+        val readBy = (get("readBy") as? Map<*, *>)?.mapNotNull { (k, v) ->
+            val key = k as? String ?: return@mapNotNull null
+            val ts = (v as? Number)?.toLong() ?: return@mapNotNull null
+            key to ts
+        }?.toMap().orEmpty()
+        val typingBy = (get("typingBy") as? Map<*, *>)?.mapNotNull { (k, v) ->
+            val key = k as? String ?: return@mapNotNull null
+            val ts = (v as? Number)?.toLong() ?: return@mapNotNull null
+            key to ts
+        }?.toMap().orEmpty()
         return ConversationRecord(
             id = id,
             type = type,
@@ -882,6 +997,11 @@ class FirebaseNovaRepository(
             lastMessageText = getString("lastMessageText") ?: "",
             lastMessageSenderId = getString("lastMessageSenderId") ?: "",
             lastMessageAt = getLong("lastMessageAt") ?: 0L,
+            readBy = readBy,
+            typingBy = typingBy,
+            pinnedMessageId = getString("pinnedMessageId")?.takeIf { it.isNotBlank() },
+            pinnedMessageText = getString("pinnedMessageText")?.takeIf { it.isNotBlank() },
+            pinnedMessageSender = getString("pinnedMessageSender")?.takeIf { it.isNotBlank() },
             createdAt = getLong("createdAt") ?: 0L
         )
     }
@@ -918,6 +1038,7 @@ class FirebaseNovaRepository(
             replyToSender = getString("replyToSender"),
             replyToPreview = getString("replyToPreview"),
             reactions = reactions,
+            editedAt = getLong("editedAt") ?: 0L,
             createdAt = getLong("createdAt") ?: 0L
         )
     }

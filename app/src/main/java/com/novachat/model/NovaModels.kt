@@ -167,6 +167,8 @@ data class ChatMessage(
     val senderName: String? = null,
     val text: String = "",
     val time: String,
+    val createdAtMs: Long = 0L,
+    val editedAtMs: Long = 0L,
     val isRead: Boolean = false,
     val type: MessageType = MessageType.TEXT,
     val audioDuration: String? = null,
@@ -187,6 +189,8 @@ data class ChatMessage(
     val likedByMe: Boolean = false,
     val replyTo: ReplyReference? = null
 ) {
+    val isEdited: Boolean get() = editedAtMs > 0L
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is ChatMessage) return false
@@ -195,6 +199,8 @@ data class ChatMessage(
             senderName == other.senderName &&
             text == other.text &&
             time == other.time &&
+            createdAtMs == other.createdAtMs &&
+            editedAtMs == other.editedAtMs &&
             isRead == other.isRead &&
             type == other.type &&
             audioDuration == other.audioDuration &&
@@ -222,6 +228,8 @@ data class ChatMessage(
         result = 31 * result + (senderName?.hashCode() ?: 0)
         result = 31 * result + text.hashCode()
         result = 31 * result + time.hashCode()
+        result = 31 * result + editedAtMs.hashCode()
+        result = 31 * result + isRead.hashCode()
         result = 31 * result + type.hashCode()
         result = 31 * result + mediaChunkCount
         result = 31 * result + (mediaFileName?.hashCode() ?: 0)
@@ -246,8 +254,15 @@ data class ChatThread(
     val time: String,
     val unreadCount: Int,
     val typing: Boolean = false,
+    val typingLabel: String? = null,
     val preview: String,
+    val lastFromMe: Boolean = false,
     val lastFromMeRead: Boolean = false,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
+    val pinnedMessageId: String? = null,
+    val pinnedMessageText: String? = null,
+    val pinnedMessageSender: String? = null,
     val messages: List<ChatMessage>
 )
 

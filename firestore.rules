@@ -1,46 +1,47 @@
 rules_version = '2';
 service cloud.firestore {
 match /databases/{database}/documents {
-function a(){return request.auth != null; }
-function u(){return request.auth.uid; }
-function d(){return request.resource.data; }
-function s(v,n,x){return v is string&&v.size() >= n&&v.size() <= x; }
-function h(v){return s(v,3,24)&&v.matches('^[a-z0-9_.]+$'); }
-function i(x){return a()&&u() in x.participantIds; }
-function p(c){return i(get(/databases/$(database)/documents/conversations/$(c)).data); }
-function k(m,n,f){return m.diff(n).affectedKeys().hasOnly(f); }
-match /users/{id} {
+function a(){return request.auth != null;}
+function u(){return request.auth.uid;}
+function d(){return request.resource.data;}
+function r(){return resource.data;}
+function s(v,n,x){return v is string&&v.size()>=n&&v.size()<=x;}
+function h(v){return s(v,3,24)&&v.matches('^[a-z0-9_.]+$');}
+function i(x){return a()&&u() in x.participantIds;}
+function p(c){return i(get(/databases/$(database)/documents/conversations/$(c)).data);}
+function k(m,n,f){return m.diff(n).affectedKeys().hasOnly(f);}
+match /users/{id}{
 allow get:if a();
 allow create:if a()&&u()==id&&d().uid==u()&&s(d().displayName,2,40)&&h(d().handle)&&!('email' in d());
-allow update:if a()&&u()==id&&k(d(),resource.data,['displayName','bio','presence','lastSeenAt','avatarPhoto','email'])&&!('email' in d());
+allow update:if a()&&u()==id&&k(d(),r(),['displayName','bio','presence','lastSeenAt','avatarPhoto','email','blockedUids'])&&!('email' in d());
 allow delete:if a()&&u()==id;
 }
-match /usernames/{n} {
+match /usernames/{n}{
 allow get:if a();
 allow create:if a()&&h(n)&&d().uid==u();
-allow delete:if a()&&resource.data.uid==u();
+allow delete:if a()&&r().uid==u();
 }
-match /conversations/{c} {
-allow get:if a()&&(resource==null||i(resource.data));
-allow list:if i(resource.data);
+match /conversations/{c}{
+allow get:if a()&&(resource==null||i(r()));
+allow list:if i(r());
 allow create:if i(d())&&d().id==c&&d().participantIds.size()>=2;
-allow update:if i(resource.data)&&(k(d(),resource.data,['lastMessageText','lastMessageSenderId','lastMessageAt'])||(resource.data.type=='GROUP'&&u() in resource.data.adminIds));
-match /messages/{m} {
+allow update:if i(r())&&(k(d(),r(),['lastMessageText','lastMessageSenderId','lastMessageAt','readBy','typingBy','pinnedMessageId','pinnedMessageText','pinnedMessageSender'])||(r().type=='GROUP'&&u() in r().adminIds));
+match /messages/{m}{
 allow read:if p(c);
 allow create:if p(c)&&d().id==m&&d().senderId==u()&&s(d().text,1,4000);
-allow update:if p(c)&&k(d(),resource.data,['reactions'])&&k(d().reactions,resource.data.reactions,[u()]);
-allow delete:if p(c)&&resource.data.senderId==u();
+allow update:if p(c)&&((k(d(),r(),['reactions'])&&k(d().reactions,r().reactions,[u()]))||(r().senderId==u()&&k(d(),r(),['text','editedAt'])&&s(d().text,1,4000)));
+allow delete:if p(c)&&r().senderId==u();
 }
 }
-match /statuses/{n} {
+match /statuses/{n}{
 allow read:if a();
 allow create:if a()&&d().id==n&&d().authorUid==u()&&s(d().caption,1,280);
-allow delete:if a()&&resource.data.authorUid==u();
+allow delete:if a()&&r().authorUid==u();
 }
-match /calls/{n} {
-allow read:if i(resource.data);
+match /calls/{n}{
+allow read:if i(r());
 allow create:if i(d())&&d().id==n&&d().callerUid==u();
-allow update:if i(resource.data)&&k(d(),resource.data,['status']);
+allow update:if i(r())&&k(d(),r(),['status']);
 }
 }
 }

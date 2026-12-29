@@ -50,24 +50,33 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.MusicOff
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -93,6 +102,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,10 +139,12 @@ import kotlinx.coroutines.launch
 fun ChatDetailScreen(
     uiState: NovaUiState,
     onBack: () -> Unit,
+    onLeaveChat: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onOpenContactDetail: () -> Unit,
     onOpenMedia: () -> Unit,
     onSetMuteOption: (conversationId: String, muted: Boolean, summary: String) -> Unit,
+    onToggleBlockUser: (targetUid: String, displayName: String) -> Unit,
     onStartCall: (CallMediaType) -> Unit,
     onComposerChange: (String) -> Unit,
     onSendMessage: () -> Unit,
@@ -146,6 +158,10 @@ fun ChatDetailScreen(
     onToggleMessageActions: (String) -> Unit,
     onLikeMessage: (String) -> Unit,
     onReactMessage: (String, String) -> Unit,
+    onStartEditMessage: (ChatMessage) -> Unit,
+    onCancelEditMessage: () -> Unit,
+    onTogglePinMessage: (ChatMessage) -> Unit,
+    onUnpinMessage: () -> Unit,
     onForwardMessage: (targetConversationId: String, msg: ChatMessage) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onStartReply: (ChatMessage) -> Unit,
@@ -178,6 +194,7 @@ fun ChatDetailScreen(
             if (NovaForegroundTracker.activeVisibleChatId == chat?.id.orEmpty()) {
                 NovaForegroundTracker.activeVisibleChatId = ""
             }
+            onLeaveChat()
             voiceRecorder.cancel()
             voicePlayer.stopAndRelease()
         }
@@ -538,6 +555,8 @@ fun ChatDetailScreen(
     ) {
         // Header
         val isMuted = uiState.mutedChatIds.contains(chat.id)
+        val isBlocked = uiState.isActiveDirectChatBlocked
+        val otherUid = uiState.activeDirectOtherUid.orEmpty()
         var showHeaderMenu by remember { mutableStateOf(false) }
 
         Surface(color = colors.glass) {
@@ -572,15 +591,30 @@ fun ChatDetailScreen(
                             avatar = chat.avatar,
                             size = 38.dp,
                             cornerRadius = 19.dp,
-                            presence = if (isGroup) null else chat.presence,
+                            presence = if (isGroup || isBlocked) null else chat.presence,
                             onlineDotBorderColor = colors.surface1
                         )
                         Column {
                             Text(chat.name, style = MaterialTheme.typography.titleMedium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val headerSubtitle = when {
+                                isBlocked -> "Contato bloqueado"
+                                chat.typing && !chat.typingLabel.isNullOrBlank() -> chat.typingLabel
+                                else -> chat.membersLabel ?: chat.presence.label
+                            }
+                            val headerSubtitleColor = when {
+                                isBlocked -> colors.coral
+                                chat.typing -> colors.online
+                                isGroup -> colors.text3
+                                else -> presenceDotColor(chat.presence)
+                            }
                             Text(
-                                text = chat.membersLabel ?: chat.presence.label,
+                                text = headerSubtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isGroup) colors.text3 else presenceDotColor(chat.presence)
+                                fontStyle = if (chat.typing) FontStyle.Italic else FontStyle.Normal,
+                                fontWeight = if (chat.typing) FontWeight.SemiBold else FontWeight.Normal,
+                                color = headerSubtitleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -615,43 +649,129 @@ fun ChatDetailScreen(
                         com.novachat.ui.components.NovaAnchoredMenu(
                             expanded = showHeaderMenu,
                             onDismiss = { showHeaderMenu = false },
-                            entries = listOf(
-                                com.novachat.ui.components.NovaAnchoredMenuEntry(
-                                    label = if (isGroup) "Detalhes do grupo" else "Ver perfil do contato",
-                                    icon = androidx.compose.material.icons.Icons.Outlined.PersonOutline,
-                                    onClick = { if (isGroup) onOpenGroup(chat.id) else onOpenContactDetail() }
-                                ),
-                                com.novachat.ui.components.NovaAnchoredMenuEntry(
-                                    label = "Mídia e documentos",
-                                    icon = androidx.compose.material.icons.Icons.Outlined.PhotoLibrary,
-                                    onClick = onOpenMedia
-                                ),
-                                com.novachat.ui.components.NovaAnchoredMenuEntry(
-                                    label = if (isMuted) "Reativar som" else "Desativar som",
-                                    icon = if (isMuted) androidx.compose.material.icons.Icons.Outlined.NotificationsActive else androidx.compose.material.icons.Icons.Outlined.MusicOff,
-                                    onClick = {
-                                        onSetMuteOption(
-                                            chat.id,
-                                            !isMuted,
-                                            if (isMuted) "Notificações reativadas" else "Som desativado para esta conversa"
-                                        )
-                                    }
-                                ),
-                                com.novachat.ui.components.NovaAnchoredMenuEntry(
-                                    label = "Silenciar Para Sempre",
-                                    icon = androidx.compose.material.icons.Icons.Outlined.NotificationsOff,
-                                    destructive = true,
-                                    onClick = {
-                                        onSetMuteOption(chat.id, true, "Conversa silenciada permanentemente")
-                                    }
+                            entries = buildList {
+                                add(
+                                    com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                        label = if (isGroup) "Detalhes do grupo" else "Ver perfil do contato",
+                                        icon = Icons.Outlined.PersonOutline,
+                                        onClick = { if (isGroup) onOpenGroup(chat.id) else onOpenContactDetail() }
+                                    )
                                 )
-                            )
+                                add(
+                                    com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                        label = "Mídia e documentos",
+                                        icon = Icons.Outlined.PhotoLibrary,
+                                        onClick = onOpenMedia
+                                    )
+                                )
+                                add(
+                                    com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                        label = if (isMuted) "Reativar som" else "Desativar som",
+                                        icon = if (isMuted) Icons.Outlined.NotificationsActive else Icons.Outlined.MusicOff,
+                                        onClick = {
+                                            onSetMuteOption(
+                                                chat.id,
+                                                !isMuted,
+                                                if (isMuted) "Notificações reativadas" else "Som desativado para esta conversa"
+                                            )
+                                        }
+                                    )
+                                )
+                                add(
+                                    com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                        label = "Silenciar Para Sempre",
+                                        icon = Icons.Outlined.NotificationsOff,
+                                        destructive = !isGroup && otherUid.isBlank(),
+                                        onClick = {
+                                            onSetMuteOption(chat.id, true, "Conversa silenciada permanentemente")
+                                        }
+                                    )
+                                )
+                                if (!isGroup && otherUid.isNotBlank()) {
+                                    add(
+                                        com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                            label = if (isBlocked) "Desbloquear contato" else "Bloquear contato",
+                                            icon = if (isBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
+                                            destructive = !isBlocked,
+                                            onClick = { onToggleBlockUser(otherUid, chat.name) }
+                                        )
+                                    )
+                                }
+                            }
                         )
                     }
                 }
             }
         }
         HorizontalDivider(color = colors.border)
+
+        // Pinned Message Banner (WhatsApp / Telegram style)
+        if (!chat.pinnedMessageId.isNullOrBlank() && !chat.pinnedMessageText.isNullOrBlank()) {
+            Surface(
+                color = colors.surface1,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        val targetIndex = chat.messages.indexOfFirst { it.id == chat.pinnedMessageId }
+                        if (targetIndex >= 0) {
+                            scope.launch {
+                                listState.animateScrollToItem(targetIndex + 1)
+                            }
+                        } else {
+                            onShowMessage("Mensagem fixada fora da janela recente.")
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(30.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = "Mensagem fixada",
+                        tint = colors.accentText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Mensagem fixada${chat.pinnedMessageSender?.let { " · $it" }.orEmpty()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = chat.pinnedMessageText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.text2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Desfixar mensagem",
+                        tint = colors.text3,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .clickable { onUnpinMessage() }
+                    )
+                }
+            }
+            HorizontalDivider(color = colors.border)
+        }
 
         // Messages Canvas
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -734,6 +854,7 @@ fun ChatDetailScreen(
                         }
 
                         val showActions = uiState.activeReactionMessageId == msg.id
+                        val isPinnedMsg = chat.pinnedMessageId == msg.id
                         val bubblePadding = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 6.dp else 12.dp
 
                         Column(
@@ -744,7 +865,7 @@ fun ChatDetailScreen(
                         ) {
                             if (showActions) {
                                 Surface(
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(20.dp),
                                     color = colors.surface1,
                                     border = BorderStroke(1.dp, colors.borderStrong),
                                     shadowElevation = 6.dp,
@@ -753,7 +874,7 @@ fun ChatDetailScreen(
                                     Row(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         listOf("❤️", "🔥", "😂", "👍").forEach { emoji ->
                                             Text(
@@ -767,14 +888,36 @@ fun ChatDetailScreen(
                                         }
                                         Box(Modifier.width(1.dp).height(16.dp).background(colors.borderStrong))
                                         Text(
-                                            text = "Responder",
+                                            text = "Resp.",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = colors.accentText,
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .clickable { onStartReply(msg) }
-                                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
                                         )
+                                        Icon(
+                                            Icons.Rounded.PushPin,
+                                            contentDescription = if (isPinnedMsg) "Desfixar mensagem" else "Fixar mensagem",
+                                            tint = if (isPinnedMsg) colors.accentText else colors.text1,
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onTogglePinMessage(msg) }
+                                                .padding(3.dp)
+                                        )
+                                        if (msg.fromMe && msg.type == MessageType.TEXT) {
+                                            Icon(
+                                                Icons.Rounded.Edit,
+                                                contentDescription = "Editar mensagem",
+                                                tint = colors.text1,
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable { onStartEditMessage(msg) }
+                                                    .padding(3.dp)
+                                            )
+                                        }
                                         Icon(
                                             Icons.Rounded.Share,
                                             contentDescription = "Compartilhar mensagem",
@@ -817,7 +960,7 @@ fun ChatDetailScreen(
                                             } else {
                                                 Modifier
                                                     .background(colors.recvBubble)
-                                                    .border(1.dp, colors.border, shape)
+                                                    .border(1.dp, if (isPinnedMsg) colors.accent else colors.border, shape)
                                             }
                                         )
                                         .combinedClickable(
@@ -894,6 +1037,14 @@ fun ChatDetailScreen(
                                                         }
                                                     }
                                                 },
+                                                onCycleAudioSpeed = {
+                                                    val spd = voicePlayer.cyclePlaybackSpeed()
+                                                    val txt = if (spd == 1.5f) "1.5x" else "${spd.toInt()}x"
+                                                    onShowMessage("Velocidade do áudio: $txt")
+                                                },
+                                                onSeekAudio = { target, frac ->
+                                                    voicePlayer.seekToFraction(target.id, frac)
+                                                },
                                                 onOpenDocument = { target -> openMessageFile(target) },
                                                 onContactAction = { target ->
                                                     when {
@@ -917,6 +1068,14 @@ fun ChatDetailScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
+                                                if (isPinnedMsg) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.PushPin,
+                                                        contentDescription = "Fixada",
+                                                        tint = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.accentText,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
                                                 Icon(
                                                     imageVector = if (msg.likedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                                     contentDescription = "Curtir mensagem",
@@ -935,16 +1094,18 @@ fun ChatDetailScreen(
                                                         .clip(CircleShape)
                                                         .clickable { sharingMessage = msg }
                                                 )
+                                                val metaLabel = if (msg.isEdited) "editada · ${msg.time}" else msg.time
                                                 Text(
-                                                    text = msg.time,
+                                                    text = metaLabel,
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    fontStyle = if (msg.isEdited) FontStyle.Italic else FontStyle.Normal,
                                                     color = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.text3
                                                 )
                                                 if (msg.fromMe) {
                                                     Icon(
-                                                        Icons.Rounded.DoneAll,
-                                                        contentDescription = "Enviada",
-                                                        tint = colors.online,
+                                                        imageVector = if (msg.isRead) Icons.Rounded.DoneAll else Icons.Rounded.Done,
+                                                        contentDescription = if (msg.isRead) "Lida" else "Enviada",
+                                                        tint = if (msg.isRead) colors.online else Color.White.copy(alpha = 0.72f),
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                 }
@@ -976,6 +1137,49 @@ fun ChatDetailScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Editing Banner
+        if (uiState.isEditingMessage) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surface1,
+                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.width(3.dp).height(30.dp).clip(CircleShape).background(colors.accent))
+                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(16.dp))
+                        Column {
+                            Text("Editando mensagem", style = MaterialTheme.typography.labelSmall, color = colors.accentText, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = uiState.editingOriginalText.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.text2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Cancelar edição",
+                        tint = colors.text3,
+                        modifier = Modifier.size(20.dp).clickable { onCancelEditMessage() }
+                    )
                 }
             }
         }
@@ -1012,8 +1216,49 @@ fun ChatDetailScreen(
             }
         }
 
-        // WhatsApp-style Floating Pill Composer OR Live Voice Recording Bar
-        if (isRecordingAudio) {
+        // Blocked Contact Banner OR Voice Recording Bar OR Floating Pill Composer
+        if (isBlocked && otherUid.isNotBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = colors.surface1,
+                border = BorderStroke(1.dp, colors.coral.copy(alpha = 0.4f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Block, contentDescription = null, tint = colors.coral, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "Você bloqueou ${chat.name}.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.text2,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Button(
+                        onClick = { onToggleBlockUser(otherUid, chat.name) },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text("Desbloquear", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    }
+                }
+            }
+        } else if (isRecordingAudio) {
             VoiceRecordingBar(
                 elapsedMs = recordingElapsedMs,
                 amplitudes = recordingAmplitudes,
@@ -1044,7 +1289,7 @@ fun ChatDetailScreen(
                         .heightIn(min = 50.dp, max = 120.dp),
                     shape = RoundedCornerShape(26.dp),
                     color = colors.surface1,
-                    border = BorderStroke(1.dp, colors.borderStrong)
+                    border = BorderStroke(1.dp, if (uiState.isEditingMessage) colors.accent else colors.borderStrong)
                 ) {
                     Row(
                         modifier = Modifier
@@ -1060,7 +1305,11 @@ fun ChatDetailScreen(
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (uiState.composerText.isEmpty()) {
-                                Text("Mensagem...", style = MaterialTheme.typography.bodyLarge, color = colors.text3)
+                                Text(
+                                    text = if (uiState.isEditingMessage) "Editar mensagem..." else "Mensagem...",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.text3
+                                )
                             }
                             BasicTextField(
                                 value = uiState.composerText,
@@ -1074,63 +1323,71 @@ fun ChatDetailScreen(
                             )
                         }
 
-                        // Paperclip (Documents, Image, Video, Audio, Contact, Camera)
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = !busySending) { showAttachmentDialog = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AttachFile,
-                                contentDescription = "Anexar mídia ou documento",
-                                tint = colors.text2,
-                                modifier = Modifier.size(21.dp).rotate(45f)
-                            )
-                        }
-
-                        // Quick Camera button (WhatsApp style — visible when input is empty)
-                        if (!hasText) {
+                        if (!uiState.isEditingMessage) {
+                            // Paperclip (Documents, Image, Video, Audio, Contact, Camera)
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .clickable(enabled = !busySending) { requestCamera("PHOTO") },
+                                    .clickable(enabled = !busySending) { showAttachmentDialog = true },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.PhotoCamera,
-                                    contentDescription = "Tirar foto com a câmera",
+                                    imageVector = Icons.Rounded.AttachFile,
+                                    contentDescription = "Anexar mídia ou documento",
                                     tint = colors.text2,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(21.dp).rotate(45f)
                                 )
+                            }
+
+                            // Quick Camera button (WhatsApp style — visible when input is empty)
+                            if (!hasText) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !busySending) { requestCamera("PHOTO") },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoCamera,
+                                        contentDescription = "Tirar foto com a câmera",
+                                        tint = colors.text2,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Dynamic WhatsApp Action Button: Mic when empty -> Send when typing
+                // Dynamic Action Button: Check (Edit) / Send (Typing) / Mic (Empty)
                 Surface(
                     modifier = Modifier
                         .size(50.dp)
                         .clip(CircleShape)
                         .clickable(enabled = !busySending) {
-                            if (hasText) onSendMessage() else requestAudioRecord()
+                            if (uiState.isEditingMessage || hasText) onSendMessage() else requestAudioRecord()
                         },
                     color = colors.accent
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         AnimatedContent(
-                            targetState = Triple(busySending, hasText, isRecordingAudio),
+                            targetState = Triple(busySending, uiState.isEditingMessage, hasText),
                             transitionSpec = {
                                 (fadeIn(NovaMotion.fastTween(reduced)) + scaleIn(NovaMotion.fastTween(reduced), initialScale = 0.85f))
                                     .togetherWith(fadeOut(NovaMotion.fastTween(reduced)) + scaleOut(NovaMotion.fastTween(reduced), targetScale = 0.85f))
                             },
                             label = "composerAction"
-                        ) { (loading, textMode, _) ->
+                        ) { (loading, editingMode, textMode) ->
                             when {
                                 loading -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                editingMode -> Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Salvar edição",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
                                 textMode -> Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = "Enviar mensagem",

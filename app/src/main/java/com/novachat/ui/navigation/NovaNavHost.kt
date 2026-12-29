@@ -237,7 +237,12 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onOpenAddByHandle = { viewModel.setAddByHandleDialogOpen(true) },
                     onOpenCreateGroup = { viewModel.setCreateGroupDialogOpen(true) },
                     onCycleTheme = viewModel::cycleThemeMode,
-                    onSelectFilter = viewModel::setChatFilter
+                    onSelectFilter = viewModel::setChatFilter,
+                    onToggleShowArchived = viewModel::setShowArchivedChats,
+                    onTogglePinChat = viewModel::togglePinChat,
+                    onToggleArchiveChat = viewModel::toggleArchiveChat,
+                    onSetMuteChat = viewModel::setConversationMuted,
+                    onMarkChatRead = viewModel::markChatAsReadManually
                 )
             }
 
@@ -258,6 +263,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                 ChatDetailScreen(
                     uiState = uiState,
                     onBack = { navController.popBackStack() },
+                    onLeaveChat = viewModel::leaveActiveConversation,
                     onOpenGroup = { grpId ->
                         viewModel.openGroup(grpId)
                         navController.navigate(NovaRoutes.GROUP_DETAIL)
@@ -270,6 +276,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         navController.navigate(NovaRoutes.MEDIA)
                     },
                     onSetMuteOption = viewModel::setConversationMuted,
+                    onToggleBlockUser = viewModel::toggleBlockUser,
                     onStartCall = { type ->
                         val chat = uiState.activeChat ?: return@ChatDetailScreen
                         val conv = uiState.conversations.firstOrNull { it.id == chat.id }
@@ -298,6 +305,10 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onToggleMessageActions = viewModel::toggleReactionBar,
                     onLikeMessage = viewModel::toggleLikeMessage,
                     onReactMessage = viewModel::reactToMessage,
+                    onStartEditMessage = viewModel::startEditMessage,
+                    onCancelEditMessage = viewModel::cancelEditMessage,
+                    onTogglePinMessage = viewModel::togglePinMessage,
+                    onUnpinMessage = viewModel::unpinActiveConversationMessage,
                     onForwardMessage = viewModel::forwardMessageToConversation,
                     onDeleteMessage = viewModel::deleteMessage,
                     onStartReply = viewModel::startReply,
@@ -334,7 +345,8 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         clipboard.setText(AnnotatedString(handleText))
                         viewModel.showSnackbar("$handleText copiado!")
                     },
-                    onOpenAvatarLightbox = viewModel::openImageLightbox
+                    onOpenAvatarLightbox = viewModel::openImageLightbox,
+                    onToggleBlockUser = viewModel::toggleBlockUser
                 )
             }
 

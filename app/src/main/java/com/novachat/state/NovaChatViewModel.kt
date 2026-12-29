@@ -12,8 +12,10 @@ import com.novachat.data.AttachmentPayload
 import com.novachat.data.CallHistoryRecord
 import com.novachat.data.ConversationRecord
 import com.novachat.data.FirebaseNovaRepository
+import com.novachat.data.LocalPinnedMessage
 import com.novachat.data.MessageRecord
 import com.novachat.data.NovaAvatarStore
+import com.novachat.data.NovaChatPrefsStore
 import com.novachat.data.NovaRepository
 import com.novachat.data.StatusRecord
 import com.novachat.data.UserProfile
@@ -96,7 +98,12 @@ data class NovaUiState(
     val lastReadAtByChat: Map<String, Long> = emptyMap(),
     val seenStatusIds: Set<String> = emptySet(),
     val pinnedChatIds: Set<String> = emptySet(),
+    val archivedChatIds: Set<String> = emptySet(),
+    val showArchivedChats: Boolean = false,
     val mutedChatIds: Set<String> = emptySet(),
+    val blockedUserIds: Set<String> = emptySet(),
+    val localPinnedMessages: Map<String, LocalPinnedMessage> = emptyMap(),
+    val typingClockMs: Long = 0L,
     // Screen UI state
     val chatFilter: String = "Todas",
     val callFilter: String = "Todas",
@@ -112,6 +119,8 @@ data class NovaUiState(
     val sendingMessage: Boolean = false,
     val loadingMediaMessageId: String? = null,
     val replyingTo: ReplyReference? = null,
+    val editingMessageId: String? = null,
+    val editingOriginalText: String? = null,
     val activeReactionMessageId: String? = null,
     // Modals, Notifications & Overlays
     val qrSheetOpen: Boolean = false,
@@ -146,6 +155,16 @@ data class NovaUiState(
 
     val signupPasswordStrength: PasswordStrength get() = AuthValidator.passwordStrength(signupPassword)
     val isSignupHandleValid: Boolean get() = AuthValidator.validateHandle(signupHandle).isValid
+    val isEditingMessage: Boolean get() = editingMessageId != null
+
+    val activeDirectOtherUid: String?
+        get() {
+            val conv = conversations.firstOrNull { it.id == activeChatId && it.type != "GROUP" } ?: return null
+            return conv.participantIds.firstOrNull { it != userUid }
+        }
+
+    val isActiveDirectChatBlocked: Boolean
+        get() = activeDirectOtherUid?.let { it in blockedUserIds } == true
 
     val contacts: List<ContactPerson>
         get() = allUsers
@@ -155,95 +174,161 @@ data class NovaUiState(
                     id = u.uid,
                     name = u.displayName,
                     avatar = AvatarStyle(AuthValidator.initialsFrom(u.displayName), u.avatarStartHex, u.avatarEndHex, u.avatarPhotoBytes),
-                    statusText = when (u.presence) {
+                    statusText = if (u.uid in blockedUserIds) {
+                        "Bloqueado"
+                    } else when (u.presence) {
                         UserPresence.ONLINE -> "Disponível"
                         UserPresence.BUSY -> "Ocupado"
                         UserPresence.UNAVAILABLE -> "Indisponível"
                         UserPresence.OFFLINE -> "Offline"
                     },
-                    online = u.presence == UserPresence.ONLINE,
-                    presence = u.presence,
+                    online = u.uid !in blockedUserIds && u.presence == UserPresence.ONLINE,
+                    presence = if (u.uid in blockedUserIds) UserPresence.OFFLINE else u.presence,
                     favorite = pinnedChatIds.contains(AuthValidator.directConversationId(userUid, u.uid)),
                     role = "@${u.handle}"
                 )
             }
 
     val chats: List<ChatThread>
-        get() = conversations.map { conv ->
-            val isGroup = conv.type == "GROUP"
-            val otherUid = conv.participantIds.firstOrNull { it != userUid }
-            val otherUser = otherUid?.let { id -> allUsers.firstOrNull { it.uid == id } }
-            val displayName = if (isGroup) {
-                conv.title.ifBlank { "Grupo" }
-            } else {
-                otherUser?.displayName ?: conv.participantNames[otherUid] ?: "Contato"
-            }
-            val avatar = if (!isGroup && otherUser != null) {
-                AvatarStyle(AuthValidator.initialsFrom(otherUser.displayName), otherUser.avatarStartHex, otherUser.avatarEndHex, otherUser.avatarPhotoBytes)
-            } else {
-                AuthValidator.avatarFor(displayName, conv.id)
-            }
-            val msgs = if (conv.id == activeChatId) {
-                activeMessages.map { m ->
-                    ChatMessage(
-                        id = m.id,
-                        fromMe = m.senderId == userUid,
-                        senderName = if (isGroup && m.senderId != userUid) m.senderName else null,
-                        text = m.text,
-                        time = formatEpochTime(m.createdAt),
-                        isRead = true,
-                        type = m.messageType,
-                        audioDuration = if (m.messageType == MessageType.AUDIO) {
-                            com.novachat.media.NovaMediaHelper.formatDuration(m.mediaDurationMs)
-                        } else null,
-                        mediaBytes = m.mediaBytes,
-                        mediaThumbBytes = m.mediaThumbBytes,
-                        mediaChunkCount = m.mediaChunkCount,
-                        mediaMime = m.mediaMime,
-                        mediaFileName = m.mediaFileName,
-                        mediaSizeBytes = m.mediaSizeBytes,
-                        mediaDurationMs = m.mediaDurationMs,
-                        contactUid = m.contactUid,
-                        contactName = m.contactName,
-                        contactHandle = m.contactHandle,
-                        contactPhone = m.contactPhone,
-                        reaction = m.reactions[userUid] ?: m.reactions.values.firstOrNull(),
-                        reactionCount = m.reactions.size,
-                        likedByMe = m.reactions[userUid] == "❤️",
-                        replyTo = if (m.replyToId != null && m.replyToSender != null && m.replyToPreview != null) {
-                            ReplyReference(m.replyToId, m.replyToSender, m.replyToPreview)
-                        } else null
+        get() {
+            val nowMs = maxOf(typingClockMs, System.currentTimeMillis())
+            return conversations
+                .sortedWith(
+                    compareByDescending<ConversationRecord> { it.id in pinnedChatIds }
+                        .thenByDescending { it.lastMessageAt }
+                )
+                .map { conv ->
+                    val isGroup = conv.type == "GROUP"
+                    val otherUid = conv.participantIds.firstOrNull { it != userUid }
+                    val otherUser = otherUid?.let { id -> allUsers.firstOrNull { it.uid == id } }
+                    val isBlockedDirect = !isGroup && otherUid != null && otherUid in blockedUserIds
+                    val displayName = if (isGroup) {
+                        conv.title.ifBlank { "Grupo" }
+                    } else {
+                        otherUser?.displayName ?: conv.participantNames[otherUid] ?: "Contato"
+                    }
+                    val avatar = if (!isGroup && otherUser != null) {
+                        AvatarStyle(AuthValidator.initialsFrom(otherUser.displayName), otherUser.avatarStartHex, otherUser.avatarEndHex, otherUser.avatarPhotoBytes)
+                    } else {
+                        AuthValidator.avatarFor(displayName, conv.id)
+                    }
+
+                    val otherReadAt = conv.readBy
+                        .filterKeys { it != userUid }
+                        .values
+                        .maxOrNull() ?: 0L
+
+                    val activeTyperEntry = if (isBlockedDirect) null else conv.typingBy.entries
+                        .firstOrNull { (typerUid, ts) ->
+                            typerUid != userUid &&
+                                typerUid !in blockedUserIds &&
+                                ts > 0L &&
+                                (nowMs - ts) < TYPING_WINDOW_MS
+                        }
+                    val typingLabel = activeTyperEntry?.let { (typerUid, _) ->
+                        if (isGroup) {
+                            val typerName = allUsers.firstOrNull { it.uid == typerUid }?.displayName
+                                ?: conv.participantNames[typerUid]
+                                ?: "Alguém"
+                            "${typerName.substringBefore(" ")} está digitando..."
+                        } else {
+                            "digitando..."
+                        }
+                    }
+
+                    val msgs = if (conv.id == activeChatId) {
+                        activeMessages.map { m ->
+                            val fromMe = m.senderId == userUid
+                            val isMsgRead = if (fromMe) {
+                                otherReadAt > 0L && m.createdAt > 0L && otherReadAt >= m.createdAt
+                            } else {
+                                true
+                            }
+                            ChatMessage(
+                                id = m.id,
+                                fromMe = fromMe,
+                                senderName = if (isGroup && !fromMe) m.senderName else null,
+                                text = m.text,
+                                time = formatEpochTime(m.createdAt),
+                                createdAtMs = m.createdAt,
+                                editedAtMs = m.editedAt,
+                                isRead = isMsgRead,
+                                type = m.messageType,
+                                audioDuration = if (m.messageType == MessageType.AUDIO) {
+                                    com.novachat.media.NovaMediaHelper.formatDuration(m.mediaDurationMs)
+                                } else null,
+                                mediaBytes = m.mediaBytes,
+                                mediaThumbBytes = m.mediaThumbBytes,
+                                mediaChunkCount = m.mediaChunkCount,
+                                mediaMime = m.mediaMime,
+                                mediaFileName = m.mediaFileName,
+                                mediaSizeBytes = m.mediaSizeBytes,
+                                mediaDurationMs = m.mediaDurationMs,
+                                contactUid = m.contactUid,
+                                contactName = m.contactName,
+                                contactHandle = m.contactHandle,
+                                contactPhone = m.contactPhone,
+                                reaction = m.reactions[userUid] ?: m.reactions.values.firstOrNull(),
+                                reactionCount = m.reactions.size,
+                                likedByMe = m.reactions[userUid] == "❤️",
+                                replyTo = if (m.replyToId != null && m.replyToSender != null && m.replyToPreview != null) {
+                                    ReplyReference(m.replyToId, m.replyToSender, m.replyToPreview)
+                                } else null
+                            )
+                        }
+                    } else {
+                        emptyList()
+                    }
+
+                    val localReadAt = lastReadAtByChat[conv.id] ?: 0L
+                    val remoteSelfReadAt = conv.readBy[userUid] ?: 0L
+                    val readAt = maxOf(localReadAt, remoteSelfReadAt)
+                    val hasUnread = !isBlockedDirect &&
+                        conv.lastMessageAt > 0L &&
+                        conv.lastMessageSenderId.isNotBlank() &&
+                        conv.lastMessageSenderId != userUid &&
+                        conv.lastMessageAt > readAt &&
+                        conv.id != activeChatId
+
+                    val lastFromMe = conv.lastMessageSenderId == userUid
+                    val lastFromMeRead = lastFromMe && otherReadAt > 0L && conv.lastMessageAt > 0L && otherReadAt >= conv.lastMessageAt
+
+                    val localPin = localPinnedMessages[conv.id]
+                    val resolvedPinId = conv.pinnedMessageId ?: localPin?.messageId
+                    val resolvedPinText = conv.pinnedMessageText ?: localPin?.text
+                    val resolvedPinSender = conv.pinnedMessageSender ?: localPin?.senderName
+
+                    ChatThread(
+                        id = conv.id,
+                        name = displayName,
+                        avatar = avatar,
+                        online = !isGroup && !isBlockedDirect && otherUser?.presence == UserPresence.ONLINE,
+                        presence = when {
+                            isGroup -> UserPresence.ONLINE
+                            isBlockedDirect -> UserPresence.OFFLINE
+                            else -> otherUser?.presence ?: UserPresence.OFFLINE
+                        },
+                        category = if (isGroup) ChatCategory.GROUP else ChatCategory.DIRECT,
+                        membersLabel = if (isGroup) "${conv.participantIds.size} membros" else null,
+                        time = formatEpochTime(conv.lastMessageAt),
+                        unreadCount = if (hasUnread) 1 else 0,
+                        typing = typingLabel != null,
+                        typingLabel = typingLabel,
+                        preview = conv.lastMessageText.ifBlank { "Sem mensagens ainda" },
+                        lastFromMe = lastFromMe,
+                        lastFromMeRead = lastFromMeRead,
+                        isPinned = conv.id in pinnedChatIds,
+                        isArchived = conv.id in archivedChatIds,
+                        pinnedMessageId = resolvedPinId,
+                        pinnedMessageText = resolvedPinText,
+                        pinnedMessageSender = resolvedPinSender,
+                        messages = msgs
                     )
                 }
-            } else {
-                emptyList()
-            }
-
-            val readAt = lastReadAtByChat[conv.id] ?: 0L
-            val hasUnread = conv.lastMessageAt > 0L &&
-                conv.lastMessageSenderId.isNotBlank() &&
-                conv.lastMessageSenderId != userUid &&
-                conv.lastMessageAt > readAt &&
-                conv.id != activeChatId
-
-            ChatThread(
-                id = conv.id,
-                name = displayName,
-                avatar = avatar,
-                online = !isGroup && otherUser?.presence == UserPresence.ONLINE,
-                presence = if (isGroup) UserPresence.ONLINE else (otherUser?.presence ?: UserPresence.OFFLINE),
-                category = if (isGroup) ChatCategory.GROUP else ChatCategory.DIRECT,
-                membersLabel = if (isGroup) "${conv.participantIds.size} membros" else null,
-                time = formatEpochTime(conv.lastMessageAt),
-                unreadCount = if (hasUnread) 1 else 0,
-                typing = false,
-                preview = conv.lastMessageText.ifBlank { "Sem mensagens ainda" },
-                lastFromMeRead = conv.lastMessageSenderId == userUid,
-                messages = msgs
-            )
         }
 
     val activeChat: ChatThread? get() = chats.firstOrNull { it.id == activeChatId }
+    val archivedChatsCount: Int get() = chats.count { it.isArchived }
 
     val activeGroup: GroupDetail?
         get() {
@@ -330,7 +415,7 @@ data class NovaUiState(
             )
         }
 
-    val totalUnreadCount: Int get() = chats.count { it.unreadCount > 0 }
+    val totalUnreadCount: Int get() = chats.count { !it.isArchived && it.unreadCount > 0 }
     val unseenStoriesCount: Int get() = stories.count { !it.seen }
 
     val photos: List<MediaPhoto>
@@ -396,6 +481,7 @@ data class NovaUiState(
         }
 
     companion object {
+        const val TYPING_WINDOW_MS = 8_000L
         private val HH_MM = DateTimeFormatter.ofPattern("HH:mm")
         fun formatEpochTime(epochMillis: Long): String {
             if (epochMillis <= 0L) return ""
@@ -419,10 +505,15 @@ class NovaChatViewModel(
 
     private val readStore: NovaReadStore? = appContext?.let { NovaReadStore(it) }
     private val avatarStore: NovaAvatarStore? = appContext?.let { NovaAvatarStore(it) }
+    private val prefsStore: NovaChatPrefsStore? = appContext?.let { NovaChatPrefsStore(it) }
     private var sessionJobs: MutableList<Job> = mutableListOf()
     private var messagesJob: Job? = null
     private var snackbarJob: Job? = null
     private var bannerJob: Job? = null
+    private var typingClearJob: Job? = null
+    private var typingExpireRefreshJob: Job? = null
+    private var lastTypingSentAtMs: Long = 0L
+    private var lastTypingConvId: String = ""
 
     private var webRtcEngine: NovaWebRtcEngine? = null
     private var callSignalsJob: Job? = null
@@ -451,8 +542,20 @@ class NovaChatViewModel(
         lastSeenConvTimestamps.clear()
 
         val savedReads = readStore?.loadAll(uid).orEmpty()
-        if (savedReads.isNotEmpty()) {
-            _uiState.update { it.copy(lastReadAtByChat = savedReads) }
+        val savedPinned = prefsStore?.loadPinnedChats(uid).orEmpty()
+        val savedArchived = prefsStore?.loadArchivedChats(uid).orEmpty()
+        val savedMuted = prefsStore?.loadMutedChats(uid).orEmpty()
+        val savedBlocked = prefsStore?.loadBlockedUsers(uid).orEmpty()
+        val savedPinnedMsgs = prefsStore?.loadPinnedMessages(uid).orEmpty()
+        _uiState.update {
+            it.copy(
+                lastReadAtByChat = savedReads,
+                pinnedChatIds = savedPinned,
+                archivedChatIds = savedArchived,
+                mutedChatIds = savedMuted,
+                blockedUserIds = savedBlocked,
+                localPinnedMessages = savedPinnedMsgs
+            )
         }
         appContext?.let { NovaRealtimeService.startIfSignedIn(it) }
 
@@ -468,7 +571,20 @@ class NovaChatViewModel(
                             ?: _uiState.value.currentUser?.takeIf { it.uid == uid }?.avatarPhotoBytes
                         if (localPhoto != null) profile.copy(avatarPhotoBytes = localPhoto) else profile
                     }
-                    _uiState.update { it.copy(currentUser = resolvedProfile) }
+                    _uiState.update { state ->
+                        val mergedBlocked = if (profile.blockedUids.isNotEmpty()) {
+                            profile.blockedUids + state.blockedUserIds
+                        } else {
+                            state.blockedUserIds
+                        }
+                        if (mergedBlocked != state.blockedUserIds) {
+                            prefsStore?.saveBlockedUsers(uid, mergedBlocked)
+                        }
+                        state.copy(
+                            currentUser = resolvedProfile,
+                            blockedUserIds = mergedBlocked
+                        )
+                    }
                 }
             }
         }
@@ -489,21 +605,35 @@ class NovaChatViewModel(
                     initialConversationsLoaded = true
                 } else {
                     val activeId = _uiState.value.activeChatId
+                    val blockedSet = _uiState.value.blockedUserIds
+                    val mutedSet = _uiState.value.mutedChatIds
                     convs.forEach { c ->
                         val prevTs = lastSeenConvTimestamps[c.id] ?: 0L
                         if (c.lastMessageAt > prevTs) {
                             lastSeenConvTimestamps[c.id] = c.lastMessageAt
-                            if (c.lastMessageSenderId.isNotBlank() && c.lastMessageSenderId != uid) {
+                            if (c.lastMessageSenderId.isNotBlank() &&
+                                c.lastMessageSenderId != uid &&
+                                c.lastMessageSenderId !in blockedSet
+                            ) {
                                 if (c.id == activeId && NovaForegroundTracker.isAppInForeground) {
                                     markConversationRead(c.id, c.lastMessageAt)
-                                } else {
+                                } else if (c.id !in mutedSet) {
                                     triggerIncomingMessageNotification(c)
                                 }
                             }
                         }
                     }
                 }
-                _uiState.update { it.copy(conversations = convs) }
+                val nowMs = System.currentTimeMillis()
+                val hasActiveTyper = convs.any { conv ->
+                    conv.typingBy.any { (typerUid, ts) ->
+                        typerUid != uid && ts > 0L && (nowMs - ts) < NovaUiState.TYPING_WINDOW_MS
+                    }
+                }
+                _uiState.update { it.copy(conversations = convs, typingClockMs = nowMs) }
+                if (hasActiveTyper) {
+                    scheduleTypingExpiryRefresh()
+                }
 
                 // Privacy-preserving lookup: fetch ONLY profiles of users who share a conversation with me
                 val participantUids = convs
@@ -533,6 +663,14 @@ class NovaChatViewModel(
         }
     }
 
+    private fun scheduleTypingExpiryRefresh() {
+        typingExpireRefreshJob?.cancel()
+        typingExpireRefreshJob = viewModelScope.launch {
+            delay(NovaUiState.TYPING_WINDOW_MS + 400L)
+            _uiState.update { it.copy(typingClockMs = System.currentTimeMillis()) }
+        }
+    }
+
     private fun mergeKnownUsers(incoming: List<UserProfile>) {
         if (incoming.isEmpty()) return
         _uiState.update { state ->
@@ -545,6 +683,8 @@ class NovaChatViewModel(
 
     private fun triggerIncomingMessageNotification(conv: ConversationRecord) {
         val state = _uiState.value
+        if (conv.lastMessageSenderId in state.blockedUserIds) return
+        if (conv.id in state.mutedChatIds) return
         val isGroup = conv.type == "GROUP"
         val senderUser = state.allUsers.firstOrNull { it.uid == conv.lastMessageSenderId }
         val senderName = if (isGroup) {
@@ -648,12 +788,22 @@ class NovaChatViewModel(
     private fun markConversationRead(conversationId: String, timestampMs: Long) {
         val uid = _uiState.value.userUid
         val ts = maxOf(timestampMs, System.currentTimeMillis())
-        _uiState.update { s ->
-            val current = s.lastReadAtByChat[conversationId] ?: 0L
-            if (ts <= current) s else s.copy(lastReadAtByChat = s.lastReadAtByChat + (conversationId to ts))
+        val currentLocal = _uiState.value.lastReadAtByChat[conversationId] ?: 0L
+        val remoteSelf = _uiState.value.conversations
+            .firstOrNull { it.id == conversationId }
+            ?.readBy?.get(uid) ?: 0L
+        if (ts > currentLocal) {
+            _uiState.update { s ->
+                s.copy(lastReadAtByChat = s.lastReadAtByChat + (conversationId to ts))
+            }
+            if (uid.isNotBlank()) {
+                readStore?.markRead(uid, conversationId, ts)
+            }
         }
-        if (uid.isNotBlank()) {
-            readStore?.markRead(uid, conversationId, ts)
+        if (uid.isNotBlank() && ts > remoteSelf) {
+            viewModelScope.launch {
+                repository.markConversationReadRemote(conversationId, uid, ts)
+            }
         }
         NovaForegroundTracker.markConversationSeen(conversationId, ts)
         appContext?.let { NovaNotificationManager.cancelConversationNotification(it, conversationId) }
@@ -685,9 +835,11 @@ class NovaChatViewModel(
             return
         }
 
-        // 2. Detect new incoming RINGING call for this user
+        // 2. Detect new incoming RINGING call for this user (ignoring blocked callers)
+        val blockedSet = _uiState.value.blockedUserIds
         val incoming = calls.firstOrNull { c ->
             c.calleeUid == uid &&
+                c.callerUid !in blockedSet &&
                 c.status == "RINGING" &&
                 c.id !in handledCallIds &&
                 (now - c.createdAt) in 0L..90_000L
@@ -728,6 +880,12 @@ class NovaChatViewModel(
         sessionJobs.clear()
         messagesJob?.cancel()
         messagesJob = null
+        typingClearJob?.cancel()
+        typingClearJob = null
+        typingExpireRefreshJob?.cancel()
+        typingExpireRefreshJob = null
+        lastTypingSentAtMs = 0L
+        lastTypingConvId = ""
         teardownActiveCallLocally(notifyMessage = null)
     }
 
@@ -946,7 +1104,10 @@ class NovaChatViewModel(
         viewModelScope.launch {
             repository.deleteAccount(password).fold(
                 onSuccess = {
-                    if (uid.isNotBlank()) avatarStore?.clear(uid)
+                    if (uid.isNotBlank()) {
+                        avatarStore?.clear(uid)
+                        prefsStore?.clearForUser(uid)
+                    }
                     appContext?.let { NovaRealtimeService.stop(it) }
                     cancelSessionListeners()
                     val preservedTheme = _uiState.value.themeMode
@@ -1227,12 +1388,18 @@ class NovaChatViewModel(
     // Conversations, Direct Chats & Real Groups
     // -------------------------------------------------------------------------
     fun openConversation(conversationId: String) {
+        val prevConvId = _uiState.value.activeChatId
+        if (prevConvId.isNotBlank() && prevConvId != conversationId) {
+            clearTypingIndicator(prevConvId)
+        }
         val convLastAt = _uiState.value.conversations.firstOrNull { it.id == conversationId }?.lastMessageAt ?: 0L
         _uiState.update {
             it.copy(
                 activeChatId = conversationId,
                 activeMessages = emptyList(),
                 replyingTo = null,
+                editingMessageId = null,
+                editingOriginalText = null,
                 activeReactionMessageId = null,
                 incomingBanner = if (it.incomingBanner?.conversationId == conversationId) null else it.incomingBanner
             )
@@ -1247,6 +1414,13 @@ class NovaChatViewModel(
                     markConversationRead(conversationId, latestTs)
                 }
             }
+        }
+    }
+
+    fun leaveActiveConversation() {
+        val convId = _uiState.value.activeChatId
+        if (convId.isNotBlank()) {
+            clearTypingIndicator(convId)
         }
     }
 
@@ -1340,18 +1514,161 @@ class NovaChatViewModel(
 
     fun setConversationMuted(conversationId: String, muted: Boolean, summary: String) {
         if (conversationId.isBlank()) return
+        val uid = _uiState.value.userUid
+        var updatedSet = emptySet<String>()
         _uiState.update { s ->
             val set = s.mutedChatIds.toMutableSet()
             if (muted) set.add(conversationId) else set.remove(conversationId)
+            updatedSet = set
             s.copy(mutedChatIds = set)
         }
+        if (uid.isNotBlank()) prefsStore?.saveMutedChats(uid, updatedSet)
         showSnackbar(summary)
     }
 
+    fun togglePinChat(conversationId: String) {
+        if (conversationId.isBlank()) return
+        val uid = _uiState.value.userUid
+        var nowPinned = false
+        var updatedSet = emptySet<String>()
+        _uiState.update { s ->
+            val set = s.pinnedChatIds.toMutableSet()
+            nowPinned = if (conversationId in set) {
+                set.remove(conversationId)
+                false
+            } else {
+                set.add(conversationId)
+                true
+            }
+            updatedSet = set
+            s.copy(pinnedChatIds = set)
+        }
+        if (uid.isNotBlank()) prefsStore?.savePinnedChats(uid, updatedSet)
+        showSnackbar(if (nowPinned) "Conversa fixada no topo" else "Conversa desfixada")
+    }
+
+    fun toggleArchiveChat(conversationId: String) {
+        if (conversationId.isBlank()) return
+        val uid = _uiState.value.userUid
+        var nowArchived = false
+        var updatedArchived = emptySet<String>()
+        var updatedPinned = _uiState.value.pinnedChatIds
+        _uiState.update { s ->
+            val archived = s.archivedChatIds.toMutableSet()
+            val pinned = s.pinnedChatIds.toMutableSet()
+            nowArchived = if (conversationId in archived) {
+                archived.remove(conversationId)
+                false
+            } else {
+                archived.add(conversationId)
+                pinned.remove(conversationId)
+                true
+            }
+            updatedArchived = archived
+            updatedPinned = pinned
+            val stillHasArchived = s.conversations.any { it.id in archived }
+            s.copy(
+                archivedChatIds = archived,
+                pinnedChatIds = pinned,
+                showArchivedChats = if (!stillHasArchived) false else s.showArchivedChats
+            )
+        }
+        if (uid.isNotBlank()) {
+            prefsStore?.saveArchivedChats(uid, updatedArchived)
+            prefsStore?.savePinnedChats(uid, updatedPinned)
+        }
+        showSnackbar(if (nowArchived) "Conversa arquivada" else "Conversa desarquivada")
+    }
+
+    fun setShowArchivedChats(show: Boolean) {
+        _uiState.update { it.copy(showArchivedChats = show) }
+    }
+
+    fun markChatAsReadManually(conversationId: String) {
+        if (conversationId.isBlank()) return
+        val convTs = _uiState.value.conversations.firstOrNull { it.id == conversationId }?.lastMessageAt ?: 0L
+        markConversationRead(conversationId, convTs)
+        showSnackbar("Conversa marcada como lida")
+    }
+
+    fun toggleBlockUser(targetUid: String, displayName: String) {
+        val me = _uiState.value.currentUser ?: return
+        if (targetUid.isBlank() || targetUid == me.uid) return
+        var nowBlocked = false
+        var updatedBlocked = emptySet<String>()
+        _uiState.update { s ->
+            val set = s.blockedUserIds.toMutableSet()
+            nowBlocked = if (targetUid in set) {
+                set.remove(targetUid)
+                false
+            } else {
+                set.add(targetUid)
+                true
+            }
+            updatedBlocked = set
+            s.copy(
+                blockedUserIds = set,
+                currentUser = s.currentUser?.copy(blockedUids = set)
+            )
+        }
+        prefsStore?.saveBlockedUsers(me.uid, updatedBlocked)
+        if (nowBlocked) {
+            clearTypingIndicator(_uiState.value.activeChatId)
+        }
+        viewModelScope.launch {
+            repository.updateBlockedUsers(me.uid, updatedBlocked)
+        }
+        val cleanName = displayName.ifBlank { "Contato" }
+        showSnackbar(if (nowBlocked) "$cleanName foi bloqueado" else "$cleanName foi desbloqueado")
+    }
+
     // -------------------------------------------------------------------------
-    // Real-Time Messaging, Reactions, Likes, Sharing, Replies & Delete
+    // Real-Time Messaging, Typing, Edit, Pin, Reactions, Likes, Replies & Delete
     // -------------------------------------------------------------------------
-    fun updateComposerText(text: String) = _uiState.update { it.copy(composerText = text) }
+    private fun clearTypingIndicator(conversationId: String) {
+        typingClearJob?.cancel()
+        typingClearJob = null
+        val uid = _uiState.value.userUid
+        if (conversationId.isBlank() || uid.isBlank()) return
+        if (lastTypingConvId == conversationId && lastTypingSentAtMs > 0L) {
+            lastTypingSentAtMs = 0L
+            lastTypingConvId = ""
+            viewModelScope.launch {
+                repository.setTypingStatus(conversationId, uid, false)
+            }
+        }
+    }
+
+    fun updateComposerText(text: String) {
+        _uiState.update { it.copy(composerText = text) }
+        val state = _uiState.value
+        val convId = state.activeChatId
+        val uid = state.userUid
+        if (convId.isBlank() || uid.isBlank() || state.isActiveDirectChatBlocked || state.isEditingMessage) return
+
+        if (text.isBlank()) {
+            clearTypingIndicator(convId)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (lastTypingConvId != convId || (now - lastTypingSentAtMs) >= 2_500L) {
+            lastTypingConvId = convId
+            lastTypingSentAtMs = now
+            viewModelScope.launch {
+                repository.setTypingStatus(convId, uid, true)
+            }
+        }
+        typingClearJob?.cancel()
+        typingClearJob = viewModelScope.launch {
+            delay(4_500L)
+            if (lastTypingConvId == convId) {
+                lastTypingSentAtMs = 0L
+                lastTypingConvId = ""
+                repository.setTypingStatus(convId, uid, false)
+            }
+        }
+    }
 
     fun toggleReactionBar(messageId: String) = _uiState.update {
         it.copy(activeReactionMessageId = if (it.activeReactionMessageId == messageId) null else messageId)
@@ -1373,10 +1690,101 @@ class NovaChatViewModel(
         }
     }
 
+    fun startEditMessage(message: ChatMessage) {
+        if (!message.fromMe || message.type != MessageType.TEXT) {
+            showSnackbar("Apenas suas mensagens de texto podem ser editadas.")
+            return
+        }
+        clearTypingIndicator(_uiState.value.activeChatId)
+        _uiState.update {
+            it.copy(
+                editingMessageId = message.id,
+                editingOriginalText = message.text,
+                composerText = message.text,
+                replyingTo = null,
+                activeReactionMessageId = null
+            )
+        }
+    }
+
+    fun cancelEditMessage() {
+        _uiState.update {
+            it.copy(
+                editingMessageId = null,
+                editingOriginalText = null,
+                composerText = ""
+            )
+        }
+    }
+
+    fun togglePinMessage(message: ChatMessage) {
+        val state = _uiState.value
+        val convId = state.activeChatId
+        val uid = state.userUid
+        if (convId.isBlank() || uid.isBlank()) return
+        val currentlyPinnedId = state.activeChat?.pinnedMessageId
+        val shouldUnpin = currentlyPinnedId == message.id
+        _uiState.update { it.copy(activeReactionMessageId = null) }
+
+        if (shouldUnpin) {
+            unpinActiveConversationMessage()
+            return
+        }
+
+        val sender = if (message.fromMe) "Você" else (message.senderName ?: state.activeChat?.name ?: "Contato")
+        val preview = when (message.type) {
+            MessageType.TEXT -> message.text.trim()
+            MessageType.IMAGE -> message.text.ifBlank { "📷 Foto" }
+            MessageType.VIDEO -> message.text.ifBlank { "🎬 Vídeo" }
+            MessageType.AUDIO -> "🎤 Áudio"
+            MessageType.DOCUMENT -> "📄 ${message.mediaFileName ?: "Documento"}"
+            MessageType.CONTACT -> "👤 ${message.contactName ?: "Contato"}"
+        }.take(240)
+
+        var updatedMap = emptyMap<String, LocalPinnedMessage>()
+        _uiState.update { s ->
+            val next = s.localPinnedMessages + (convId to LocalPinnedMessage(message.id, preview, sender))
+            updatedMap = next
+            s.copy(localPinnedMessages = next)
+        }
+        prefsStore?.savePinnedMessages(uid, updatedMap)
+
+        viewModelScope.launch {
+            repository.pinMessage(convId, message.id, preview, sender).fold(
+                onSuccess = { showSnackbar("Mensagem fixada no topo da conversa") },
+                onFailure = { showSnackbar("Mensagem fixada neste dispositivo") }
+            )
+        }
+    }
+
+    fun unpinActiveConversationMessage() {
+        val state = _uiState.value
+        val convId = state.activeChatId
+        val uid = state.userUid
+        if (convId.isBlank()) return
+        var updatedMap = emptyMap<String, LocalPinnedMessage>()
+        _uiState.update { s ->
+            val next = s.localPinnedMessages - convId
+            updatedMap = next
+            s.copy(localPinnedMessages = next)
+        }
+        if (uid.isNotBlank()) prefsStore?.savePinnedMessages(uid, updatedMap)
+        viewModelScope.launch {
+            repository.pinMessage(convId, null, null, null)
+            showSnackbar("Mensagem desfixada")
+        }
+    }
+
     fun forwardMessageToConversation(targetConversationId: String, msg: ChatMessage) {
         val me = _uiState.value.currentUser ?: return
         val sourceConvId = _uiState.value.activeChatId
         if (targetConversationId.isBlank()) return
+        val targetConv = _uiState.value.conversations.firstOrNull { it.id == targetConversationId }
+        val targetOtherUid = targetConv?.takeIf { it.type != "GROUP" }?.participantIds?.firstOrNull { it != me.uid }
+        if (targetOtherUid != null && targetOtherUid in _uiState.value.blockedUserIds) {
+            showSnackbar("Desbloqueie o contato para encaminhar mensagens.")
+            return
+        }
         _uiState.update { it.copy(activeReactionMessageId = null) }
         viewModelScope.launch {
             val result = if (msg.type == MessageType.TEXT) {
@@ -1422,10 +1830,20 @@ class NovaChatViewModel(
     fun deleteMessage(messageId: String) {
         val convId = _uiState.value.activeChatId
         if (convId.isEmpty()) return
-        _uiState.update { it.copy(activeReactionMessageId = null) }
+        val wasPinned = _uiState.value.activeChat?.pinnedMessageId == messageId
+        _uiState.update {
+            it.copy(
+                activeReactionMessageId = null,
+                editingMessageId = if (it.editingMessageId == messageId) null else it.editingMessageId,
+                editingOriginalText = if (it.editingMessageId == messageId) null else it.editingOriginalText
+            )
+        }
         viewModelScope.launch {
             repository.deleteMessage(convId, messageId).fold(
-                onSuccess = { showSnackbar("Mensagem apagada") },
+                onSuccess = {
+                    if (wasPinned) unpinActiveConversationMessage()
+                    showSnackbar("Mensagem apagada")
+                },
                 onFailure = { showSnackbar(it.message ?: "Sem permissão para apagar.") }
             )
         }
@@ -1436,6 +1854,8 @@ class NovaChatViewModel(
         _uiState.update {
             it.copy(
                 replyingTo = ReplyReference(message.id, sender, message.text),
+                editingMessageId = null,
+                editingOriginalText = null,
                 activeReactionMessageId = null
             )
         }
@@ -1450,6 +1870,11 @@ class NovaChatViewModel(
         val convId = state.activeChatId
         if (convId.isEmpty()) return
 
+        if (state.isActiveDirectChatBlocked) {
+            showSnackbar("Você bloqueou este contato. Desbloqueie para enviar mensagens.")
+            return
+        }
+
         val check = AuthValidator.validateMessageText(state.composerText)
         if (check is ValidationResult.Invalid) {
             if (state.composerText.isNotEmpty()) showSnackbar(check.message)
@@ -1457,7 +1882,47 @@ class NovaChatViewModel(
         }
 
         val textToSend = state.composerText.trim()
+
+        // Edit existing message mode
+        val editId = state.editingMessageId
+        if (editId != null) {
+            if (textToSend == state.editingOriginalText?.trim()) {
+                cancelEditMessage()
+                return
+            }
+            val isLatest = state.activeMessages.lastOrNull()?.id == editId
+            _uiState.update {
+                it.copy(
+                    composerText = "",
+                    editingMessageId = null,
+                    editingOriginalText = null,
+                    sendingMessage = true
+                )
+            }
+            viewModelScope.launch {
+                repository.editMessage(convId, editId, textToSend, updateConversationPreview = isLatest).fold(
+                    onSuccess = {
+                        _uiState.update { it.copy(sendingMessage = false) }
+                        showSnackbar("Mensagem editada")
+                    },
+                    onFailure = { err ->
+                        _uiState.update {
+                            it.copy(
+                                sendingMessage = false,
+                                composerText = textToSend,
+                                editingMessageId = editId,
+                                editingOriginalText = state.editingOriginalText
+                            )
+                        }
+                        showSnackbar(err.message ?: "Não foi possível editar a mensagem.")
+                    }
+                )
+            }
+            return
+        }
+
         val replyRef = state.replyingTo
+        clearTypingIndicator(convId)
         _uiState.update { it.copy(composerText = "", replyingTo = null, sendingMessage = true) }
 
         viewModelScope.launch {
@@ -1483,10 +1948,15 @@ class NovaChatViewModel(
         val me = state.currentUser ?: return
         val convId = state.activeChatId
         if (convId.isEmpty()) return
+        if (state.isActiveDirectChatBlocked) {
+            showSnackbar("Você bloqueou este contato. Desbloqueie para enviar mídia.")
+            return
+        }
 
         val replyRef = state.replyingTo
         val finalCaption = payload.caption.ifBlank { state.composerText.trim() }
         val finalPayload = payload.copy(caption = finalCaption)
+        clearTypingIndicator(convId)
         _uiState.update { it.copy(composerText = "", replyingTo = null, sendingMessage = true) }
 
         viewModelScope.launch {
@@ -1673,6 +2143,10 @@ class NovaChatViewModel(
         val me = _uiState.value.currentUser ?: return
         if (calleeUid.isBlank() || calleeUid == me.uid) {
             showSnackbar("Chamadas em tempo real estão disponíveis em conversas 1 a 1.")
+            return
+        }
+        if (calleeUid in _uiState.value.blockedUserIds) {
+            showSnackbar("Desbloqueie este contato para iniciar uma chamada.")
             return
         }
         val directConvId = AuthValidator.directConversationId(me.uid, calleeUid)

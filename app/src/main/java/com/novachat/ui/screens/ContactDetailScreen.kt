@@ -1,5 +1,6 @@
 package com.novachat.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,21 +21,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,7 +77,8 @@ fun ContactDetailScreen(
     onOpenMedia: () -> Unit,
     onSearchInChat: (String) -> Unit,
     onCopyHandle: (String) -> Unit,
-    onOpenAvatarLightbox: (title: String, subtitle: String, bytes: ByteArray) -> Unit
+    onOpenAvatarLightbox: (title: String, subtitle: String, bytes: ByteArray) -> Unit,
+    onToggleBlockUser: (targetUid: String, displayName: String) -> Unit
 ) {
     val colors = NovaTheme.colors
     val chat = uiState.activeChat
@@ -95,10 +104,52 @@ fun ContactDetailScreen(
         ?: ""
     val bio = otherUser?.bio?.takeIf { it.isNotBlank() } ?: "Conversa privada no NovaChat"
     val isMuted = uiState.mutedChatIds.contains(chat.id)
+    val isBlocked = otherUid.isNotBlank() && otherUid in uiState.blockedUserIds
     val mediaCount = uiState.photos.size + uiState.videos.size + uiState.docs.size
 
     var showMuteMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showBlockConfirm by remember { mutableStateOf(false) }
+
+    if (showBlockConfirm && otherUid.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { showBlockConfirm = false },
+            containerColor = colors.surface1,
+            titleContentColor = colors.text1,
+            textContentColor = colors.text2,
+            title = {
+                Text(if (isBlocked) "Desbloquear ${chat.name}?" else "Bloquear ${chat.name}?")
+            },
+            text = {
+                Text(
+                    if (isBlocked) {
+                        "Você voltará a enviar e receber mensagens, notificações e chamadas de ${chat.name}."
+                    } else {
+                        "${chat.name} não poderá enviar notificações nem ligar para você, e o envio de mensagens ficará pausado até desbloquear."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBlockConfirm = false
+                        onToggleBlockUser(otherUid, chat.name)
+                    }
+                ) {
+                    Text(
+                        text = if (isBlocked) "Desbloquear" else "Bloquear",
+                        color = if (isBlocked) colors.accentText else colors.coral,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBlockConfirm = false }) {
+                    Text("Cancelar", color = colors.text2)
+                }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -154,6 +205,16 @@ fun ContactDetailScreen(
                                 onClick = onOpenMedia
                             )
                         )
+                        if (otherUid.isNotBlank()) {
+                            add(
+                                NovaAnchoredMenuEntry(
+                                    label = if (isBlocked) "Desbloquear contato" else "Bloquear contato",
+                                    icon = if (isBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
+                                    destructive = !isBlocked,
+                                    onClick = { showBlockConfirm = true }
+                                )
+                            )
+                        }
                     }
                 )
             }
@@ -177,7 +238,7 @@ fun ContactDetailScreen(
                         avatar = chat.avatar,
                         size = 100.dp,
                         cornerRadius = 50.dp,
-                        presence = chat.presence,
+                        presence = if (isBlocked) null else chat.presence,
                         onlineDotBorderColor = colors.canvas,
                         modifier = Modifier
                             .clip(CircleShape)
@@ -199,10 +260,19 @@ fun ContactDetailScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(4.dp))
+                    val statusSubtitle = when {
+                        isBlocked -> "Contato bloqueado"
+                        isMuted -> "${chat.presence.label} · Silenciado"
+                        else -> chat.presence.label
+                    }
                     Text(
-                        text = if (isMuted) "${chat.presence.label} · Silenciado" else chat.presence.label,
+                        text = statusSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (chat.online) presenceDotColor(chat.presence) else colors.text3
+                        color = when {
+                            isBlocked -> colors.coral
+                            chat.online -> presenceDotColor(chat.presence)
+                            else -> colors.text3
+                        }
                     )
                 }
             }
@@ -323,6 +393,56 @@ fun ContactDetailScreen(
                     },
                     onClick = onOpenMedia
                 )
+            }
+
+            // Block / Unblock safety action card
+            if (otherUid.isNotBlank()) {
+                item(key = "contact_block_card") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surface1,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isBlocked) colors.accent.copy(alpha = 0.45f) else colors.coral.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { showBlockConfirm = true }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isBlocked) Icons.Rounded.CheckCircleOutline else Icons.Rounded.Block,
+                                contentDescription = null,
+                                tint = if (isBlocked) colors.accentText else colors.coral,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isBlocked) "Desbloquear ${chat.name}" else "Bloquear ${chat.name}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isBlocked) colors.accentText else colors.coral
+                                )
+                                Text(
+                                    text = if (isBlocked) {
+                                        "Voltar a trocar mensagens e chamadas"
+                                    } else {
+                                        "Impede novas notificações, chamadas e envio"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.text3
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

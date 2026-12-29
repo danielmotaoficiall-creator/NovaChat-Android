@@ -25,6 +25,7 @@ data class UserProfile(
     val avatarStartHex: Long,
     val avatarEndHex: Long,
     val avatarPhotoBytes: ByteArray? = null,
+    val blockedUids: Set<String> = emptySet(),
     val createdAt: Long,
     val lastSeenAt: Long
 ) {
@@ -39,6 +40,7 @@ data class UserProfile(
             presence == other.presence &&
             avatarStartHex == other.avatarStartHex &&
             avatarEndHex == other.avatarEndHex &&
+            blockedUids == other.blockedUids &&
             createdAt == other.createdAt &&
             lastSeenAt == other.lastSeenAt &&
             (avatarPhotoBytes === other.avatarPhotoBytes || (avatarPhotoBytes != null && other.avatarPhotoBytes != null && avatarPhotoBytes.contentEquals(other.avatarPhotoBytes)))
@@ -50,6 +52,7 @@ data class UserProfile(
         result = 31 * result + handle.hashCode()
         result = 31 * result + bio.hashCode()
         result = 31 * result + presence.hashCode()
+        result = 31 * result + blockedUids.hashCode()
         result = 31 * result + (avatarPhotoBytes?.size ?: 0)
         return result
     }
@@ -68,6 +71,11 @@ data class ConversationRecord(
     val lastMessageText: String,
     val lastMessageSenderId: String,
     val lastMessageAt: Long,
+    val readBy: Map<String, Long> = emptyMap(),
+    val typingBy: Map<String, Long> = emptyMap(),
+    val pinnedMessageId: String? = null,
+    val pinnedMessageText: String? = null,
+    val pinnedMessageSender: String? = null,
     val createdAt: Long
 )
 
@@ -109,6 +117,7 @@ data class MessageRecord(
     val replyToSender: String? = null,
     val replyToPreview: String? = null,
     val reactions: Map<String, String> = emptyMap(),
+    val editedAt: Long = 0L,
     val createdAt: Long
 ) {
     override fun equals(other: Any?): Boolean {
@@ -130,6 +139,7 @@ data class MessageRecord(
             contactPhone == other.contactPhone &&
             replyToId == other.replyToId &&
             reactions == other.reactions &&
+            editedAt == other.editedAt &&
             createdAt == other.createdAt &&
             (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
             (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
@@ -140,6 +150,7 @@ data class MessageRecord(
         result = 31 * result + text.hashCode()
         result = 31 * result + messageType.hashCode()
         result = 31 * result + reactions.hashCode()
+        result = 31 * result + editedAt.hashCode()
         result = 31 * result + createdAt.hashCode()
         return result
     }
@@ -208,6 +219,7 @@ interface NovaRepository {
         avatarPhotoBytes: ByteArray? = null,
         removeAvatar: Boolean = false
     ): Result<Unit>
+    suspend fun updateBlockedUsers(uid: String, blockedUids: Set<String>): Result<Unit>
 
     fun observeConversations(uid: String): Flow<List<ConversationRecord>>
     suspend fun getOrCreateDirectConversation(me: UserProfile, other: UserProfile): Result<String>
@@ -217,6 +229,14 @@ interface NovaRepository {
         description: String,
         members: List<UserProfile>
     ): Result<String>
+    suspend fun markConversationReadRemote(conversationId: String, uid: String, timestampMs: Long): Result<Unit>
+    suspend fun setTypingStatus(conversationId: String, uid: String, typing: Boolean): Result<Unit>
+    suspend fun pinMessage(
+        conversationId: String,
+        messageId: String?,
+        previewText: String?,
+        senderName: String?
+    ): Result<Unit>
 
     fun observeMessages(conversationId: String): Flow<List<MessageRecord>>
     suspend fun fetchMessagesForBackup(conversationId: String): List<MessageRecord>
@@ -242,6 +262,12 @@ interface NovaRepository {
         messageId: String,
         uid: String,
         emoji: String
+    ): Result<Unit>
+    suspend fun editMessage(
+        conversationId: String,
+        messageId: String,
+        newText: String,
+        updateConversationPreview: Boolean = false
     ): Result<Unit>
     suspend fun deleteMessage(conversationId: String, messageId: String): Result<Unit>
 
