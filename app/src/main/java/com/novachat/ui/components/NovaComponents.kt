@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -798,6 +799,7 @@ fun StoryViewerOverlay(
     var replyText by remember(activeIndex) { mutableStateOf("") }
     var showViewersSheet by remember(activeIndex) { mutableStateOf(false) }
     var videoFilePath by remember(story.id) { mutableStateOf<String?>(null) }
+    var isVideoMuted by remember { mutableStateOf(false) }
 
     // Prepare video file for inline playback when viewing a VIDEO story
     androidx.compose.runtime.LaunchedEffect(story.id, story.mediaType) {
@@ -858,22 +860,9 @@ fun StoryViewerOverlay(
                 val path = videoFilePath
                 if (path != null) {
                     androidx.compose.runtime.key(story.id, path) {
-                        androidx.compose.ui.viewinterop.AndroidView(
-                            factory = { ctx ->
-                                android.widget.VideoView(ctx).apply {
-                                    setVideoPath(path)
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = true
-                                        start()
-                                    }
-                                    setOnErrorListener { _, _, _ -> true }
-                                }
-                            },
-                            update = { vv ->
-                                if (!vv.isPlaying) {
-                                    runCatching { vv.start() }
-                                }
-                            },
+                        StatusVideoPlayer(
+                            filePath = path,
+                            isMuted = isVideoMuted,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -949,6 +938,39 @@ fun StoryViewerOverlay(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (story.mediaType == com.novachat.model.StatusMediaType.VIDEO) {
+                            Surface(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val nextMuted = !isVideoMuted
+                                        isVideoMuted = nextMuted
+                                        if (!nextMuted) {
+                                            val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+                                            if (am != null && am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0) {
+                                                runCatching {
+                                                    am.adjustStreamVolume(
+                                                        android.media.AudioManager.STREAM_MUSIC,
+                                                        android.media.AudioManager.ADJUST_SAME,
+                                                        android.media.AudioManager.FLAG_SHOW_UI
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                color = Color.Black.copy(alpha = 0.45f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isVideoMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                        contentDescription = if (isVideoMuted) "Ativar som" else "Silenciar vídeo",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                         if (story.isMine) {
                             Surface(
                                 modifier = Modifier
@@ -1315,3 +1337,197 @@ fun LightboxOverlayView(
         }
     }
 }
+
+@Composable
+private fun StatusVideoPlayer(
+    filePath: String,
+    isMuted: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val currentMuted by androidx.compose.runtime.rememberUpdatedState(isMuted)
+    val playerHolder = remember(filePath) { arrayOfNulls<android.media.MediaPlayer>(1) }
+    val surfaceHolder = remember(filePath) { arrayOfNulls<android.view.Surface>(1) }
+    val releasedFlag = remember(filePath) { booleanArrayOf(false) }
+    val preparedFlag = remember(filePath) { booleanArrayOf(false) }
+
+    val audioManager = remember(context) {
+        context.applicationContext.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+    }
+    val audioAttributes = remember {
+        android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+            .build()
+    }
+    val focusRequest = remember(filePath) {
+        android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(audioAttributes)
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener { change ->
+                val mp = playerHolder[0] ?: return@setOnAudioFocusChangeListener
+                when (change) {
+                    android.media.AudioManager.AUDIOFOCUS_LOSS,
+                    android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> runCatching {
+                        if (mp.isPlaying) mp.pause()
+                    }
+                    android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> runCatching {
+                        if (!currentMuted) mp.setVolume(0.25f, 0.25f)
+                    }
+                    android.media.AudioManager.AUDIOFOCUS_GAIN -> runCatching {
+                        val vol = if (currentMuted) 0f else 1f
+                        mp.setVolume(vol, vol)
+                        if (preparedFlag[0] && !mp.isPlaying) mp.start()
+                    }
+                }
+            }
+            .build()
+    }
+
+    fun releasePlayback() {
+        releasedFlag[0] = true
+        preparedFlag[0] = false
+        playerHolder[0]?.let { mp ->
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.reset() }
+            runCatching { mp.release() }
+        }
+        playerHolder[0] = null
+        surfaceHolder[0]?.let { s -> runCatching { s.release() } }
+        surfaceHolder[0] = null
+        runCatching { audioManager?.abandonAudioFocusRequest(focusRequest) }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(isMuted) {
+        val mp = playerHolder[0]
+        if (mp != null && preparedFlag[0]) {
+            val vol = if (isMuted) 0f else 1f
+            runCatching { mp.setVolume(vol, vol) }
+        }
+    }
+
+    androidx.compose.runtime.DisposableEffect(filePath) {
+        onDispose { releasePlayback() }
+    }
+
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { ctx ->
+            android.view.TextureView(ctx).apply {
+                val tv = this
+                isOpaque = false
+                fun startWithTexture(st: android.graphics.SurfaceTexture) {
+                    if (releasedFlag[0] || playerHolder[0] != null) return
+                    val surface = android.view.Surface(st)
+                    surfaceHolder[0] = surface
+                    runCatching {
+                        audioManager?.let { am ->
+                            if (am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION) {
+                                am.mode = android.media.AudioManager.MODE_NORMAL
+                            }
+                            am.requestAudioFocus(focusRequest)
+                        }
+                        val mp = android.media.MediaPlayer().apply {
+                            setAudioAttributes(audioAttributes)
+                            java.io.FileInputStream(filePath).use { fis ->
+                                setDataSource(fis.fd)
+                            }
+                            setSurface(surface)
+                            isLooping = true
+                            setOnVideoSizeChangedListener { _, vw, vh ->
+                                applyVideoFitTransform(tv, vw, vh)
+                            }
+                            setOnPreparedListener { player ->
+                                if (releasedFlag[0]) {
+                                    runCatching { player.release() }
+                                    return@setOnPreparedListener
+                                }
+                                preparedFlag[0] = true
+                                runCatching {
+                                    val selectedAudio = player.getSelectedTrack(
+                                        android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO
+                                    )
+                                    if (selectedAudio < 0) {
+                                        val audioIdx = player.trackInfo.indexOfFirst {
+                                            it.trackType == android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO
+                                        }
+                                        if (audioIdx >= 0) player.selectTrack(audioIdx)
+                                    }
+                                }
+                                val vol = if (currentMuted) 0f else 1f
+                                runCatching { player.setVolume(vol, vol) }
+                                applyVideoFitTransform(tv, player.videoWidth, player.videoHeight)
+                                runCatching { player.start() }
+                            }
+                            setOnErrorListener { _, _, _ -> true }
+                        }
+                        playerHolder[0] = mp
+                        mp.prepareAsync()
+                    }.onFailure {
+                        releasePlayback()
+                    }
+                }
+
+                surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(
+                        st: android.graphics.SurfaceTexture,
+                        width: Int,
+                        height: Int
+                    ) {
+                        startWithTexture(st)
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(
+                        st: android.graphics.SurfaceTexture,
+                        width: Int,
+                        height: Int
+                    ) {
+                        playerHolder[0]?.let { mp ->
+                            if (preparedFlag[0]) {
+                                applyVideoFitTransform(tv, mp.videoWidth, mp.videoHeight)
+                            }
+                        }
+                    }
+
+                    override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                        releasePlayback()
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) = Unit
+                }
+
+                val existing = surfaceTexture
+                if (isAvailable && existing != null) {
+                    startWithTexture(existing)
+                }
+            }
+        },
+        modifier = modifier
+    )
+}
+
+private fun applyVideoFitTransform(
+    textureView: android.view.TextureView,
+    videoWidth: Int,
+    videoHeight: Int
+) {
+    val viewWidth = textureView.width
+    val viewHeight = textureView.height
+    if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return
+    val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
+    val viewAspect = viewWidth.toFloat() / viewHeight.toFloat()
+    val scaleX: Float
+    val scaleY: Float
+    if (videoAspect > viewAspect) {
+        scaleX = 1f
+        scaleY = viewAspect / videoAspect
+    } else {
+        scaleX = videoAspect / viewAspect
+        scaleY = 1f
+    }
+    val matrix = android.graphics.Matrix().apply {
+        setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+    }
+    textureView.setTransform(matrix)
+}
+
