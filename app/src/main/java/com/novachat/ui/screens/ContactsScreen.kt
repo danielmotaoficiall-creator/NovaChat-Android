@@ -176,9 +176,8 @@ fun ContactsScreen(
                     }
                     items(list, key = { it.id }) { ct ->
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = colors.surface1,
-                            border = BorderStroke(1.dp, colors.border)
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.surface1
                         ) {
                             Row(
                                 modifier = Modifier
@@ -189,8 +188,8 @@ fun ContactsScreen(
                             ) {
                                 AvatarBadge(
                                     avatar = ct.avatar,
-                                    size = 44.dp,
-                                    cornerRadius = 15.dp,
+                                    size = 46.dp,
+                                    cornerRadius = 23.dp,
                                     presence = ct.presence,
                                     onlineDotBorderColor = colors.surface1
                                 )
@@ -198,35 +197,29 @@ fun ContactsScreen(
                                     Text(ct.name, style = MaterialTheme.typography.titleMedium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         text = "${ct.statusText} · ${ct.role}",
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = com.novachat.ui.components.presenceDotColor(ct.presence),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Surface(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(13.dp))
-                                            .clickable { onChatContact(ct) },
-                                        color = colors.accentSoft
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Mensagem", tint = colors.accentText, modifier = Modifier.size(19.dp))
-                                        }
-                                    }
-                                    Surface(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(13.dp))
-                                            .clickable { onCallContact(ct, CallMediaType.VOICE) },
-                                        color = colors.surface2
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.Call, contentDescription = "Ligar", tint = colors.text2, modifier = Modifier.size(19.dp))
-                                        }
-                                    }
+                                    com.novachat.ui.components.NovaFloatingCircleButton(
+                                        icon = Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = "Mensagem",
+                                        onClick = { onChatContact(ct) },
+                                        size = 40.dp,
+                                        tint = colors.accentText,
+                                        containerColor = colors.accentSoft
+                                    )
+                                    com.novachat.ui.components.NovaFloatingCircleButton(
+                                        icon = Icons.Rounded.Call,
+                                        contentDescription = "Ligar",
+                                        onClick = { onCallContact(ct, CallMediaType.VOICE) },
+                                        size = 40.dp,
+                                        tint = colors.text2,
+                                        containerColor = colors.surface2
+                                    )
                                 }
                             }
                         }

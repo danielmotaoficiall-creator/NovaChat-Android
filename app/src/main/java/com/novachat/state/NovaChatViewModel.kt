@@ -1290,12 +1290,21 @@ class NovaChatViewModel(
 
     fun toggleGroupMute(groupId: String) {
         val muted = groupId in _uiState.value.mutedChatIds
+        setConversationMuted(
+            conversationId = groupId,
+            muted = !muted,
+            summary = if (muted) "Notificações reativadas" else "Grupo silenciado"
+        )
+    }
+
+    fun setConversationMuted(conversationId: String, muted: Boolean, summary: String) {
+        if (conversationId.isBlank()) return
         _uiState.update { s ->
             val set = s.mutedChatIds.toMutableSet()
-            if (muted) set.remove(groupId) else set.add(groupId)
+            if (muted) set.add(conversationId) else set.remove(conversationId)
             s.copy(mutedChatIds = set)
         }
-        showSnackbar(if (muted) "Notificações reativadas" else "Grupo silenciado")
+        showSnackbar(summary)
     }
 
     // -------------------------------------------------------------------------

@@ -132,49 +132,29 @@ fun ChatsScreen(
                         }
                     }
 
-                    Surface(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .clickable { onOpenCreateGroup() },
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.GroupAdd, contentDescription = "Criar grupo", tint = colors.text2, modifier = Modifier.size(19.dp))
-                        }
-                    }
+                    com.novachat.ui.components.NovaFloatingCircleButton(
+                        icon = Icons.Rounded.GroupAdd,
+                        contentDescription = "Criar grupo",
+                        onClick = onOpenCreateGroup,
+                        size = 38.dp,
+                        tint = colors.text2
+                    )
 
-                    Surface(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .clickable { onOpenSearch() },
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Search, contentDescription = "Busca Global", tint = colors.text2, modifier = Modifier.size(20.dp))
-                        }
-                    }
+                    com.novachat.ui.components.NovaFloatingCircleButton(
+                        icon = Icons.Rounded.Search,
+                        contentDescription = "Busca Global",
+                        onClick = onOpenSearch,
+                        size = 38.dp,
+                        tint = colors.text2
+                    )
 
-                    Surface(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .clickable { onCycleTheme() },
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (colors.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                                contentDescription = "Alternar tema",
-                                tint = colors.text2,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
+                    com.novachat.ui.components.NovaFloatingCircleButton(
+                        icon = if (colors.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                        contentDescription = "Alternar tema",
+                        onClick = onCycleTheme,
+                        size = 38.dp,
+                        tint = colors.text2
+                    )
                 }
             }
 
@@ -338,7 +318,7 @@ private fun ChatRowItem(
         AvatarBadge(
             avatar = chat.avatar,
             size = 50.dp,
-            cornerRadius = 17.dp,
+            cornerRadius = 25.dp,
             presence = if (chat.category == ChatCategory.GROUP) null else chat.presence,
             onlineDotBorderColor = colors.surface1
         )

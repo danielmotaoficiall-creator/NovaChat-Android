@@ -44,6 +44,7 @@ import com.novachat.ui.components.StoryViewerOverlay
 import com.novachat.ui.screens.CallsScreen
 import com.novachat.ui.screens.ChatDetailScreen
 import com.novachat.ui.screens.ChatsScreen
+import com.novachat.ui.screens.ContactDetailScreen
 import com.novachat.ui.screens.ContactsScreen
 import com.novachat.ui.screens.GlobalSearchScreen
 import com.novachat.ui.screens.GroupDetailScreen
@@ -61,6 +62,7 @@ object NovaRoutes {
     const val CHATS = "chats"
     const val STATUS = "status"
     const val CHAT_DETAIL = "chat_detail"
+    const val CONTACT_DETAIL = "contact_detail"
     const val GROUP_DETAIL = "group_detail"
     const val GLOBAL_SEARCH = "global_search"
     const val CALLS = "calls"
@@ -260,10 +262,14 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         viewModel.openGroup(grpId)
                         navController.navigate(NovaRoutes.GROUP_DETAIL)
                     },
+                    onOpenContactDetail = {
+                        navController.navigate(NovaRoutes.CONTACT_DETAIL)
+                    },
                     onOpenMedia = {
                         viewModel.setMediaTab("Fotos")
                         navController.navigate(NovaRoutes.MEDIA)
                     },
+                    onSetMuteOption = viewModel::setConversationMuted,
                     onStartCall = { type ->
                         val chat = uiState.activeChat ?: return@ChatDetailScreen
                         val conv = uiState.conversations.firstOrNull { it.id == chat.id }
@@ -299,11 +305,44 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                 )
             }
 
+            composable(
+                route = NovaRoutes.CONTACT_DETAIL,
+                enterTransition = { slideInHorizontally(NovaMotion.emphasizedTween(reduced)) { it / 4 } + fadeIn(NovaMotion.standardTween(reduced)) },
+                popExitTransition = { slideOutHorizontally(NovaMotion.standardTween(reduced)) { it / 4 } + fadeOut(NovaMotion.fastTween(reduced)) }
+            ) {
+                ContactDetailScreen(
+                    uiState = uiState,
+                    onBack = { navController.popBackStack() },
+                    onOpenMessage = { navController.popBackStack() },
+                    onSetMuteOption = viewModel::setConversationMuted,
+                    onStartCall = { type ->
+                        val chat = uiState.activeChat ?: return@ContactDetailScreen
+                        val conv = uiState.conversations.firstOrNull { it.id == chat.id }
+                        val calleeUid = conv?.participantIds?.firstOrNull { it != uiState.userUid }.orEmpty()
+                        startCallWithPermissions(calleeUid, chat.name, chat.avatar, type)
+                    },
+                    onOpenMedia = {
+                        viewModel.setMediaTab("Fotos")
+                        navController.navigate(NovaRoutes.MEDIA)
+                    },
+                    onSearchInChat = { name ->
+                        viewModel.updateGlobalQuery(name.substringBefore(" "))
+                        viewModel.setGlobalScope("Tudo")
+                        navController.navigate(NovaRoutes.GLOBAL_SEARCH)
+                    },
+                    onCopyHandle = { handleText ->
+                        clipboard.setText(AnnotatedString(handleText))
+                        viewModel.showSnackbar("$handleText copiado!")
+                    },
+                    onOpenAvatarLightbox = viewModel::openImageLightbox
+                )
+            }
+
             composable(NovaRoutes.GROUP_DETAIL) {
                 GroupDetailScreen(
                     uiState = uiState,
                     onBack = { navController.popBackStack() },
-                    onToggleMute = viewModel::toggleGroupMute,
+                    onSetMuteOption = viewModel::setConversationMuted,
                     onSearchInGroup = { name ->
                         viewModel.updateGlobalQuery(name.substringBefore(" "))
                         viewModel.setGlobalScope("Tudo")

@@ -50,6 +50,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.MusicOff
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
@@ -58,6 +63,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Share
@@ -124,7 +130,9 @@ fun ChatDetailScreen(
     uiState: NovaUiState,
     onBack: () -> Unit,
     onOpenGroup: (String) -> Unit,
+    onOpenContactDetail: () -> Unit,
     onOpenMedia: () -> Unit,
+    onSetMuteOption: (conversationId: String, muted: Boolean, summary: String) -> Unit,
     onStartCall: (CallMediaType) -> Unit,
     onComposerChange: (String) -> Unit,
     onSendMessage: () -> Unit,
@@ -529,33 +537,33 @@ fun ChatDetailScreen(
             .imePadding()
     ) {
         // Header
+        val isMuted = uiState.mutedChatIds.contains(chat.id)
+        var showHeaderMenu by remember { mutableStateOf(false) }
+
         Surface(color = colors.glass) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable { onBack() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = colors.text1)
-                    }
+                    com.novachat.ui.components.NovaFloatingCircleButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Voltar",
+                        onClick = onBack,
+                        size = 38.dp
+                    )
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { if (isGroup) onOpenGroup(chat.id) else onOpenMedia() }
+                            .clickable { if (isGroup) onOpenGroup(chat.id) else onOpenContactDetail() }
                             .padding(vertical = 2.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -563,7 +571,7 @@ fun ChatDetailScreen(
                         AvatarBadge(
                             avatar = chat.avatar,
                             size = 38.dp,
-                            cornerRadius = 12.dp,
+                            cornerRadius = 19.dp,
                             presence = if (isGroup) null else chat.presence,
                             onlineDotBorderColor = colors.surface1
                         )
@@ -578,24 +586,67 @@ fun ChatDetailScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Box(
-                        modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onStartCall(CallMediaType.VOICE) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Call, contentDescription = "Chamada de voz", tint = colors.text2, modifier = Modifier.size(20.dp))
-                    }
-                    Box(
-                        modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onStartCall(CallMediaType.VIDEO) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Videocam, contentDescription = "Chamada de vídeo", tint = colors.text2, modifier = Modifier.size(21.dp))
-                    }
-                    Box(
-                        modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onOpenMedia() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Mídia", tint = colors.text2, modifier = Modifier.size(19.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    com.novachat.ui.components.NovaFloatingCircleButton(
+                        icon = Icons.Rounded.Call,
+                        contentDescription = "Chamada de voz",
+                        onClick = { onStartCall(CallMediaType.VOICE) },
+                        size = 36.dp,
+                        tint = colors.text2,
+                        containerColor = Color.Transparent
+                    )
+                    com.novachat.ui.components.NovaFloatingCircleButton(
+                        icon = Icons.Rounded.Videocam,
+                        contentDescription = "Chamada de vídeo",
+                        onClick = { onStartCall(CallMediaType.VIDEO) },
+                        size = 36.dp,
+                        tint = colors.text2,
+                        containerColor = Color.Transparent
+                    )
+                    Box {
+                        com.novachat.ui.components.NovaFloatingCircleButton(
+                            icon = androidx.compose.material.icons.Icons.Rounded.MoreVert,
+                            contentDescription = "Mais opções",
+                            onClick = { showHeaderMenu = true },
+                            size = 36.dp,
+                            tint = colors.text2,
+                            containerColor = Color.Transparent
+                        )
+                        com.novachat.ui.components.NovaAnchoredMenu(
+                            expanded = showHeaderMenu,
+                            onDismiss = { showHeaderMenu = false },
+                            entries = listOf(
+                                com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                    label = if (isGroup) "Detalhes do grupo" else "Ver perfil do contato",
+                                    icon = androidx.compose.material.icons.Icons.Outlined.PersonOutline,
+                                    onClick = { if (isGroup) onOpenGroup(chat.id) else onOpenContactDetail() }
+                                ),
+                                com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                    label = "Mídia e documentos",
+                                    icon = androidx.compose.material.icons.Icons.Outlined.PhotoLibrary,
+                                    onClick = onOpenMedia
+                                ),
+                                com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                    label = if (isMuted) "Reativar som" else "Desativar som",
+                                    icon = if (isMuted) androidx.compose.material.icons.Icons.Outlined.NotificationsActive else androidx.compose.material.icons.Icons.Outlined.MusicOff,
+                                    onClick = {
+                                        onSetMuteOption(
+                                            chat.id,
+                                            !isMuted,
+                                            if (isMuted) "Notificações reativadas" else "Som desativado para esta conversa"
+                                        )
+                                    }
+                                ),
+                                com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                    label = "Silenciar Para Sempre",
+                                    icon = androidx.compose.material.icons.Icons.Outlined.NotificationsOff,
+                                    destructive = true,
+                                    onClick = {
+                                        onSetMuteOption(chat.id, true, "Conversa silenciada permanentemente")
+                                    }
+                                )
+                            )
+                        )
                     }
                 }
             }

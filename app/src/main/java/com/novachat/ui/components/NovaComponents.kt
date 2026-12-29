@@ -150,7 +150,7 @@ fun NovaBrandMark(
 fun AvatarBadge(
     avatar: AvatarStyle,
     size: Dp = 48.dp,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = size / 2,
     showOnlineDot: Boolean = false,
     presence: UserPresence? = null,
     onlineDotBorderColor: Color = NovaTheme.colors.canvas,
@@ -189,8 +189,8 @@ fun AvatarBadge(
                 Text(
                     text = avatar.initials,
                     color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = (size.value * 0.30f).sp
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (size.value * 0.34f).sp
                 )
             }
         }

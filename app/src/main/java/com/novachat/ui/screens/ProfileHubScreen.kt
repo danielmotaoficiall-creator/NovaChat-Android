@@ -24,16 +24,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Restore
@@ -50,14 +57,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,7 +77,10 @@ import com.novachat.ui.components.BackupDialogMode
 import com.novachat.ui.components.BackupRestoreDialog
 import com.novachat.ui.components.DeleteAccountDialog
 import com.novachat.ui.components.EditProfileDialog
-import com.novachat.ui.components.PresencePickerDialog
+import com.novachat.ui.components.NovaAnchoredMenu
+import com.novachat.ui.components.NovaAnchoredMenuEntry
+import com.novachat.ui.components.NovaFloatingCircleButton
+import com.novachat.ui.components.NovaTactileActionTile
 import com.novachat.ui.components.presenceDotColor
 import com.novachat.ui.theme.NovaTheme
 import java.time.LocalDate
@@ -96,8 +107,9 @@ fun ProfileHubScreen(
     val colors = NovaTheme.colors
     val presenceColor = presenceDotColor(uiState.userPresence)
 
-    var showEditProfile by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var showPresencePicker by remember { mutableStateOf(false) }
+    var showEditProfile by rememberSaveable { mutableStateOf(false) }
+    var showPresenceMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var backupDialogMode by remember { mutableStateOf<BackupDialogMode?>(null) }
     var pendingBackupPassword by remember { mutableStateOf<String?>(null) }
     var showDeleteAccount by remember { mutableStateOf(false) }
@@ -143,14 +155,6 @@ fun ProfileHubScreen(
         )
     }
 
-    if (showPresencePicker) {
-        PresencePickerDialog(
-            currentPresence = uiState.userPresence,
-            onDismiss = { showPresencePicker = false },
-            onSelectPresence = onSelectPresence
-        )
-    }
-
     backupDialogMode?.let { mode ->
         BackupRestoreDialog(
             mode = mode,
@@ -180,48 +184,79 @@ fun ProfileHubScreen(
         )
     }
 
+    val presenceEntries = UserPresence.entries.map { option ->
+        NovaAnchoredMenuEntry(
+            label = option.label,
+            icon = Icons.Rounded.Circle,
+            accentColor = presenceDotColor(option),
+            onClick = { onSelectPresence(option) }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
             .statusBarsPadding()
     ) {
+        // Floating circular top chrome
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Você", style = MaterialTheme.typography.titleLarge, color = colors.text1)
+            Text(
+                text = "Você",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.text1,
+                modifier = Modifier.padding(start = 4.dp)
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    modifier = Modifier.clip(CircleShape).clickable { showEditProfile = true },
-                    color = colors.surface1,
-                    border = BorderStroke(1.dp, colors.borderStrong)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(16.dp))
-                        Text("Editar", style = MaterialTheme.typography.labelMedium, color = colors.text1)
-                    }
-                }
-                Surface(
-                    modifier = Modifier.clip(CircleShape).clickable { onOpenQr() },
-                    color = colors.surface1,
-                    border = BorderStroke(1.dp, colors.borderStrong)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = colors.text1, modifier = Modifier.size(18.dp))
-                        Text("Meu QR", style = MaterialTheme.typography.labelMedium, color = colors.text1)
-                    }
+                NovaFloatingCircleButton(
+                    icon = Icons.Rounded.QrCode2,
+                    contentDescription = "Meu QR",
+                    onClick = onOpenQr
+                )
+                Box {
+                    NovaFloatingCircleButton(
+                        icon = Icons.Rounded.MoreVert,
+                        contentDescription = "Mais opções da conta",
+                        onClick = { showOverflowMenu = true }
+                    )
+                    NovaAnchoredMenu(
+                        expanded = showOverflowMenu,
+                        onDismiss = { showOverflowMenu = false },
+                        entries = listOf(
+                            NovaAnchoredMenuEntry(
+                                label = "Editar perfil",
+                                icon = Icons.Outlined.Edit,
+                                onClick = { showEditProfile = true }
+                            ),
+                            NovaAnchoredMenuEntry(
+                                label = "Fazer backup",
+                                icon = Icons.Outlined.Backup,
+                                onClick = { backupDialogMode = BackupDialogMode.EXPORT }
+                            ),
+                            NovaAnchoredMenuEntry(
+                                label = "Restaurar backup",
+                                icon = Icons.Outlined.Restore,
+                                onClick = { backupDialogMode = BackupDialogMode.IMPORT }
+                            ),
+                            NovaAnchoredMenuEntry(
+                                label = "Meu código QR",
+                                icon = Icons.Outlined.QrCode2,
+                                onClick = onOpenQr
+                            ),
+                            NovaAnchoredMenuEntry(
+                                label = "Excluir conta",
+                                icon = Icons.Outlined.DeleteForever,
+                                destructive = true,
+                                onClick = { showDeleteAccount = true }
+                            )
+                        )
+                    )
                 }
             }
         }
@@ -229,100 +264,195 @@ fun ProfileHubScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 124.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Identity Card
-            item(key = "identity_card") {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = colors.surface1,
-                    border = BorderStroke(1.dp, colors.border)
+            // Centered Circular Hero Identity (matching reference layout)
+            item(key = "profile_hero") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(100.dp)
+                            .clickable { showEditProfile = true }
+                    ) {
+                        AvatarBadge(
+                            avatar = uiState.userAvatar,
+                            size = 96.dp,
+                            cornerRadius = 48.dp,
+                            presence = uiState.userPresence,
+                            onlineDotBorderColor = colors.canvas
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(28.dp),
+                            shape = CircleShape,
+                            color = colors.accent,
+                            border = BorderStroke(2.dp, colors.canvas)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(68.dp)
-                                    .clickable { showEditProfile = true }
-                            ) {
-                                AvatarBadge(
-                                    avatar = uiState.userAvatar,
-                                    size = 64.dp,
-                                    cornerRadius = 20.dp,
-                                    presence = uiState.userPresence,
-                                    onlineDotBorderColor = colors.surface1
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.PhotoCamera,
+                                    contentDescription = "Alterar foto do avatar",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                Surface(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(22.dp),
-                                    shape = CircleShape,
-                                    color = colors.accent,
-                                    border = BorderStroke(1.5.dp, colors.surface1)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Rounded.PhotoCamera,
-                                            contentDescription = "Alterar foto do avatar",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(uiState.userName, style = MaterialTheme.typography.titleLarge, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (uiState.isEmailVerified) {
-                                        Icon(Icons.Rounded.Verified, contentDescription = "E-mail verificado", tint = colors.accent, modifier = Modifier.size(17.dp))
-                                    }
-                                }
-                                Text(uiState.userBio, style = MaterialTheme.typography.bodySmall, color = colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(6.dp))
-                                Surface(
-                                    modifier = Modifier.clip(CircleShape).clickable { showPresencePicker = true },
-                                    color = colors.surface2,
-                                    border = BorderStroke(1.dp, colors.borderStrong)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(Modifier.size(8.dp).clip(CircleShape).background(presenceColor))
-                                        Text(uiState.userPresence.label, style = MaterialTheme.typography.labelSmall, color = colors.text1, fontWeight = FontWeight.Medium)
-                                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Alterar status", tint = colors.text3, modifier = Modifier.size(15.dp))
-                                    }
-                                }
                             }
                         }
+                    }
 
-                        HorizontalDivider(color = colors.border)
+                    Spacer(Modifier.height(12.dp))
 
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = uiState.userName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = colors.text1,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (uiState.isEmailVerified) {
+                            Icon(
+                                Icons.Rounded.Verified,
+                                contentDescription = "E-mail verificado",
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = uiState.userBio,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.text3,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    // Presence Pill with Anchored Floating Popover Menu
+                    Box {
+                        Surface(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { showPresenceMenu = true },
+                            color = colors.surface1
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(presenceColor))
+                                Text(
+                                    text = uiState.userPresence.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.text1
+                                )
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Alterar status",
+                                    tint = colors.text3,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        NovaAnchoredMenu(
+                            expanded = showPresenceMenu,
+                            onDismiss = { showPresenceMenu = false },
+                            entries = presenceEntries
+                        )
+                    }
+                }
+            }
+
+            // 4 Equal-Width Tactile Quick-Action Tiles (matching reference geometry)
+            item(key = "profile_quick_actions") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    NovaTactileActionTile(
+                        icon = Icons.Rounded.Edit,
+                        label = "Editar",
+                        onClick = { showEditProfile = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    NovaTactileActionTile(
+                        icon = Icons.Rounded.Backup,
+                        label = "Backup",
+                        onClick = { if (!uiState.backupBusy) backupDialogMode = BackupDialogMode.EXPORT },
+                        modifier = Modifier.weight(1f)
+                    )
+                    NovaTactileActionTile(
+                        icon = Icons.Rounded.Restore,
+                        label = "Restaurar",
+                        onClick = { if (!uiState.backupBusy) backupDialogMode = BackupDialogMode.IMPORT },
+                        modifier = Modifier.weight(1f)
+                    )
+                    NovaTactileActionTile(
+                        icon = Icons.Rounded.QrCode2,
+                        label = "Meu QR",
+                        onClick = onOpenQr,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Clean Borderless Identity Info Card (@usuario + email)
+            item(key = "identity_info_card") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.surface1
+                ) {
+                    Column {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCopyHandle() }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text("Seu @usuario (exclusivo)", style = MaterialTheme.typography.labelSmall, color = colors.text3)
-                                Text("@${uiState.userHandle}", style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace, color = colors.accentText)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "@${uiState.userHandle}",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = colors.accentText
+                                )
+                                Text(
+                                    text = "Nome de usuário exclusivo · Toque para copiar",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.text3
+                                )
                             }
-                            Surface(
-                                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onCopyHandle() },
-                                color = colors.surface2
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = "Copiar @usuario",
+                                tint = colors.text3,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (uiState.userEmail.isNotBlank()) {
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.text2, modifier = Modifier.size(14.dp))
-                                    Text("Copiar", style = MaterialTheme.typography.labelMedium, color = colors.text2)
-                                }
+                                Text(uiState.userEmail, style = MaterialTheme.typography.bodyLarge, color = colors.text1)
+                                Text("E-mail privado (oculto para outros usuários)", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                             }
                         }
                     }
@@ -333,7 +463,7 @@ fun ProfileHubScreen(
             if (!uiState.isEmailVerified) {
                 item(key = "verify_email_card") {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = colors.accentSoft,
                         border = BorderStroke(1.dp, colors.accent)
                     ) {
@@ -356,8 +486,7 @@ fun ProfileHubScreen(
                                 }
                                 Surface(
                                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onResendVerification() },
-                                    color = colors.surface1,
-                                    border = BorderStroke(1.dp, colors.borderStrong)
+                                    color = colors.surface1
                                 ) {
                                     Text("Reenviar e-mail", color = colors.text1, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                                 }
@@ -367,18 +496,17 @@ fun ProfileHubScreen(
                 }
             }
 
-            // Encrypted Backup & Restore Card
+            // Encrypted Backup status card
             item(key = "backup_group") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("BACKUP CRIPTOGRAFADO", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 6.dp))
+                    Text("BACKUP CRIPTOGRAFADO", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 6.dp))
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surface1
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(38.dp)) {
+                                Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
                                         if (uiState.backupBusy) {
                                             CircularProgressIndicator(color = colors.accentText, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
@@ -420,8 +548,7 @@ fun ProfileHubScreen(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable(enabled = !uiState.backupBusy) { backupDialogMode = BackupDialogMode.IMPORT },
-                                    color = colors.surface2,
-                                    border = BorderStroke(1.dp, colors.borderStrong)
+                                    color = colors.surface2
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(vertical = 11.dp),
@@ -442,30 +569,28 @@ fun ProfileHubScreen(
             // Appearance & Accessibility Group
             item(key = "appearance_group") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("EXPERIÊNCIA & APARÊNCIA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 6.dp))
+                    Text("EXPERIÊNCIA & APARÊNCIA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 6.dp))
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surface1
                     ) {
                         Column {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(38.dp)) {
+                                    Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(Icons.Outlined.Palette, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(20.dp))
                                         }
                                     }
                                     Column {
                                         Text("Tema do Aplicativo", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                        Text(uiState.themeMode.subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                                        Text(uiState.themeMode.subtitle, style = MaterialTheme.typography.bodySmall, color = colors.text3)
                                     }
                                 }
 
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = colors.canvas,
-                                    border = BorderStroke(1.dp, colors.border)
+                                    color = colors.canvas
                                 ) {
                                     Row(modifier = Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         NovaThemeMode.entries.forEach { mode ->
@@ -482,7 +607,7 @@ fun ProfileHubScreen(
                                                 Text(
                                                     text = mode.label,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontWeight = FontWeight.Medium,
                                                     color = if (selected) Color.White else colors.text2
                                                 )
                                             }
@@ -491,7 +616,7 @@ fun ProfileHubScreen(
                                 }
                             }
 
-                            HorizontalDivider(color = colors.border)
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
 
                             Row(
                                 modifier = Modifier
@@ -506,14 +631,14 @@ fun ProfileHubScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(38.dp)) {
+                                    Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(Icons.Outlined.SlowMotionVideo, contentDescription = null, tint = colors.text2, modifier = Modifier.size(20.dp))
                                         }
                                     }
                                     Column {
                                         Text("Reduzir Movimento", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                        Text("Respeita acessibilidade de movimento", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                                        Text("Respeita acessibilidade de movimento", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                                     }
                                 }
                                 Switch(
@@ -533,11 +658,10 @@ fun ProfileHubScreen(
             // Security Info, Sign Out & Account Deletion
             item(key = "security_and_logout") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("PRIVACIDADE E CONTA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 6.dp))
+                    Text("PRIVACIDADE E CONTA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 0.8.sp, modifier = Modifier.padding(start = 6.dp))
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surface1
                     ) {
                         Column {
                             Row(
@@ -545,30 +669,30 @@ fun ProfileHubScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(38.dp)) {
+                                Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(Icons.Outlined.Shield, contentDescription = null, tint = colors.online, modifier = Modifier.size(20.dp))
                                     }
                                 }
                                 Column {
                                     Text("Isolamento de Dados", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                    Text("Seus dados e backups são exclusivos da sua conta", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                                    Text("Seus dados e backups são exclusivos da sua conta", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                                 }
                             }
-                            HorizontalDivider(color = colors.border)
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(38.dp)) {
+                                Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(Icons.Outlined.Language, contentDescription = null, tint = colors.text2, modifier = Modifier.size(20.dp))
                                     }
                                 }
                                 Column {
                                     Text("Idioma", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                    Text("Português (Brasil) · NovaChat v2.4.1", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                                    Text("Português (Brasil) · NovaChat v2.5", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                                 }
                             }
                         }
@@ -578,10 +702,9 @@ fun ProfileHubScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { onSignOut() },
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.borderStrong)
+                        color = colors.surface1
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 14.dp),
@@ -598,10 +721,9 @@ fun ProfileHubScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable(enabled = !uiState.deleteAccountBusy) { showDeleteAccount = true },
-                        color = colors.coralSoft,
-                        border = BorderStroke(1.dp, colors.coral.copy(alpha = 0.35f))
+                        color = colors.coralSoft
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 14.dp),

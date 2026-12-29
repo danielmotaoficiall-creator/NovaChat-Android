@@ -404,6 +404,12 @@ class NovaChatViewModelTest {
         assertEquals(1, carlaMsgs.size)
         assertEquals(com.novachat.model.MessageType.IMAGE, carlaMsgs.first().messageType)
 
+        // 4b. Contextual mute options (anchored menu: Silenciar Para Sempre / Reativar som)
+        vm.setConversationMuted(convBruno, true, "Conversa silenciada permanentemente")
+        assertTrue(convBruno in vm.uiState.value.mutedChatIds)
+        vm.setConversationMuted(convBruno, false, "Notificações reativadas")
+        assertTrue(convBruno !in vm.uiState.value.mutedChatIds)
+
         // 5. Account deletion rejects wrong password and succeeds with right password
         var deletedCallback = false
         vm.deleteAccount("SenhaIncorreta") { deletedCallback = true }

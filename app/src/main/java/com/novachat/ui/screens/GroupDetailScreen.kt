@@ -1,6 +1,5 @@
 package com.novachat.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,37 +20,47 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novachat.model.CallMediaType
 import com.novachat.state.NovaUiState
 import com.novachat.ui.components.AvatarBadge
+import com.novachat.ui.components.NovaAnchoredMenu
+import com.novachat.ui.components.NovaAnchoredMenuEntry
+import com.novachat.ui.components.NovaFloatingCircleButton
+import com.novachat.ui.components.NovaTactileActionTile
+import com.novachat.ui.components.buildMuteMenuEntries
 import com.novachat.ui.theme.NovaTheme
 
 @Composable
 fun GroupDetailScreen(
     uiState: NovaUiState,
     onBack: () -> Unit,
-    onToggleMute: (String) -> Unit,
+    onSetMuteOption: (groupId: String, muted: Boolean, summary: String) -> Unit,
     onSearchInGroup: (String) -> Unit,
     onCallGroup: (CallMediaType) -> Unit,
     onOpenMedia: () -> Unit,
@@ -77,6 +86,8 @@ fun GroupDetailScreen(
     }
 
     val isMuted = uiState.mutedChatIds.contains(group.id)
+    var showMuteMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -85,40 +96,71 @@ fun GroupDetailScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        // Floating circular top chrome
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier.size(40.dp).clip(CircleShape).clickable { onBack() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = colors.text1)
+            NovaFloatingCircleButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Voltar",
+                onClick = onBack
+            )
+
+            Box {
+                NovaFloatingCircleButton(
+                    icon = Icons.Rounded.MoreVert,
+                    contentDescription = "Mais opções do grupo",
+                    onClick = { showOverflowMenu = true }
+                )
+                NovaAnchoredMenu(
+                    expanded = showOverflowMenu,
+                    onDismiss = { showOverflowMenu = false },
+                    entries = listOf(
+                        NovaAnchoredMenuEntry(
+                            label = "Copiar identificador",
+                            icon = Icons.Outlined.ContentCopy,
+                            onClick = { onCopyInvite(group.inviteLink) }
+                        ),
+                        NovaAnchoredMenuEntry(
+                            label = "Buscar no grupo",
+                            icon = Icons.Outlined.Search,
+                            onClick = { onSearchInGroup(group.name) }
+                        ),
+                        NovaAnchoredMenuEntry(
+                            label = "Mídia compartilhada",
+                            icon = Icons.Outlined.PhotoLibrary,
+                            onClick = onOpenMedia
+                        )
+                    )
+                )
             }
-            Text("Detalhes do grupo", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-            Spacer(Modifier.size(40.dp))
         }
-        HorizontalDivider(color = colors.border)
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             item(key = "group_hero") {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    AvatarBadge(avatar = group.avatar, size = 80.dp, cornerRadius = 26.dp)
-                    Spacer(Modifier.height(12.dp))
-                    Text(group.name, style = MaterialTheme.typography.headlineSmall, color = colors.text1)
+                    AvatarBadge(avatar = group.avatar, size = 98.dp, cornerRadius = 49.dp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = colors.text1,
+                        textAlign = TextAlign.Center
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Grupo · ${group.members.size} membros · Privado",
+                        text = if (isMuted) "${group.members.size} membros · Silenciado" else "${group.members.size} membros · Grupo privado",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.text3
                     )
@@ -127,26 +169,35 @@ fun GroupDetailScreen(
 
             item(key = "quick_actions") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    GroupActionTile(
-                        icon = if (isMuted) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
-                        label = if (isMuted) "Mudo" else "Silenciar",
-                        highlighted = isMuted,
-                        onClick = { onToggleMute(group.id) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    GroupActionTile(
+                    NovaTactileActionTile(
                         icon = Icons.Rounded.Search,
                         label = "Buscar",
                         onClick = { onSearchInGroup(group.name) },
                         modifier = Modifier.weight(1f)
                     )
-                    GroupActionTile(
+                    Box(modifier = Modifier.weight(1f)) {
+                        NovaTactileActionTile(
+                            icon = if (isMuted) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
+                            label = if (isMuted) "Silenciado" else "Silenciar",
+                            highlighted = isMuted,
+                            onClick = { showMuteMenu = true },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        NovaAnchoredMenu(
+                            expanded = showMuteMenu,
+                            onDismiss = { showMuteMenu = false },
+                            entries = buildMuteMenuEntries(isMuted) { muted, summary ->
+                                onSetMuteOption(group.id, muted, summary)
+                            }
+                        )
+                    }
+                    NovaTactileActionTile(
                         icon = Icons.Rounded.Call,
                         label = "Ligar",
                         onClick = { onCallGroup(CallMediaType.VOICE) },
                         modifier = Modifier.weight(1f)
                     )
-                    GroupActionTile(
+                    NovaTactileActionTile(
                         icon = Icons.Rounded.PhotoLibrary,
                         label = "Mídia",
                         onClick = onOpenMedia,
@@ -157,41 +208,40 @@ fun GroupDetailScreen(
 
             item(key = "desc_invite") {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = colors.surface1,
-                    border = BorderStroke(1.dp, colors.border)
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.surface1
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column {
-                            Text("DESCRIÇÃO", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
-                            Spacer(Modifier.height(4.dp))
-                            Text(group.description, style = MaterialTheme.typography.bodyMedium, color = colors.text2)
-                        }
-                        HorizontalDivider(color = colors.border)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Column {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Identificador do grupo", style = MaterialTheme.typography.labelSmall, color = colors.text3)
-                                Text(group.inviteLink, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onCopyInvite(group.inviteLink) },
-                                color = colors.surface2
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.text1, modifier = Modifier.size(14.dp))
-                                    Text("Copiar", style = MaterialTheme.typography.labelMedium, color = colors.text1)
-                                }
-                            }
+                            Text(group.description, style = MaterialTheme.typography.bodyLarge, color = colors.text1)
+                            Text("Descrição", style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                        }
+                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCopyInvite(group.inviteLink) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = group.inviteLink,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.accentText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Identificador do grupo · Toque para copiar",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.text3
+                            )
                         }
                     }
                 }
@@ -199,11 +249,16 @@ fun GroupDetailScreen(
 
             item(key = "members_card") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("MEMBROS (${group.members.size})", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp))
+                    Text(
+                        text = "MEMBROS (${group.members.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.text3,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surface1
                     ) {
                         Column {
                             group.members.forEachIndexed { idx, mb ->
@@ -211,19 +266,19 @@ fun GroupDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable(enabled = mb.id != uiState.userUid) { onOpenMemberChat(mb.id) }
-                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         AvatarBadge(
                                             avatar = mb.avatar,
-                                            size = 38.dp,
-                                            cornerRadius = 12.dp,
+                                            size = 40.dp,
+                                            cornerRadius = 20.dp,
                                             showOnlineDot = mb.online,
                                             onlineDotBorderColor = colors.surface1
                                         )
@@ -231,47 +286,20 @@ fun GroupDetailScreen(
                                     }
                                     if (mb.isAdmin) {
                                         Surface(shape = CircleShape, color = colors.accentSoft) {
-                                            Text("Admin", style = MaterialTheme.typography.labelSmall, color = colors.accentText, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp))
+                                            Text("Admin", style = MaterialTheme.typography.labelSmall, color = colors.accentText, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp))
                                         }
                                     } else {
                                         Text("Membro", style = MaterialTheme.typography.labelSmall, color = colors.text3)
                                     }
                                 }
                                 if (idx < group.members.lastIndex) {
-                                    HorizontalDivider(color = colors.border)
+                                    HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun GroupActionTile(
-    icon: ImageVector,
-    label: String,
-    highlighted: Boolean = false,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = NovaTheme.colors
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable { onClick() },
-        color = if (highlighted) colors.accentSoft else colors.surface1,
-        border = BorderStroke(1.dp, if (highlighted) colors.accent else colors.border)
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(icon, contentDescription = label, tint = if (highlighted) colors.accentText else colors.text1, modifier = Modifier.size(20.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = if (highlighted) colors.accentText else colors.text1)
         }
     }
 }
