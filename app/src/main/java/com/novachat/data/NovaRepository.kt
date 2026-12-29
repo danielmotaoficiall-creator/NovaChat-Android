@@ -19,14 +19,41 @@ data class UserProfile(
     val uid: String,
     val displayName: String,
     val handle: String,
-    val email: String,
+    val email: String = "",
     val bio: String,
     val presence: UserPresence,
     val avatarStartHex: Long,
     val avatarEndHex: Long,
+    val avatarPhotoBytes: ByteArray? = null,
     val createdAt: Long,
     val lastSeenAt: Long
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is UserProfile) return false
+        return uid == other.uid &&
+            displayName == other.displayName &&
+            handle == other.handle &&
+            email == other.email &&
+            bio == other.bio &&
+            presence == other.presence &&
+            avatarStartHex == other.avatarStartHex &&
+            avatarEndHex == other.avatarEndHex &&
+            createdAt == other.createdAt &&
+            lastSeenAt == other.lastSeenAt &&
+            (avatarPhotoBytes === other.avatarPhotoBytes || (avatarPhotoBytes != null && other.avatarPhotoBytes != null && avatarPhotoBytes.contentEquals(other.avatarPhotoBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = uid.hashCode()
+        result = 31 * result + displayName.hashCode()
+        result = 31 * result + handle.hashCode()
+        result = 31 * result + bio.hashCode()
+        result = 31 * result + presence.hashCode()
+        result = 31 * result + (avatarPhotoBytes?.size ?: 0)
+        return result
+    }
+}
 
 @Immutable
 data class ConversationRecord(
@@ -163,12 +190,20 @@ interface NovaRepository {
     suspend fun resendEmailVerification(): Result<Unit>
     suspend fun reloadEmailVerified(): Result<Boolean>
     fun signOut()
+    suspend fun deleteAccount(password: String): Result<Unit>
 
     fun observeCurrentUser(uid: String): Flow<UserProfile?>
     fun observeAllUsers(): Flow<List<UserProfile>>
+    suspend fun fetchUsersByIds(uids: Set<String>): List<UserProfile>
     suspend fun findUserByHandle(handle: String): Result<UserProfile?>
     suspend fun updatePresence(uid: String, presence: UserPresence): Result<Unit>
-    suspend fun updateProfile(uid: String, displayName: String, bio: String): Result<Unit>
+    suspend fun updateProfile(
+        uid: String,
+        displayName: String,
+        bio: String,
+        avatarPhotoBytes: ByteArray? = null,
+        removeAvatar: Boolean = false
+    ): Result<Unit>
 
     fun observeConversations(uid: String): Flow<List<ConversationRecord>>
     suspend fun getOrCreateDirectConversation(me: UserProfile, other: UserProfile): Result<String>
@@ -180,6 +215,7 @@ interface NovaRepository {
     ): Result<String>
 
     fun observeMessages(conversationId: String): Flow<List<MessageRecord>>
+    suspend fun fetchMessagesForBackup(conversationId: String): List<MessageRecord>
     suspend fun sendMessage(
         conversationId: String,
         me: UserProfile,

@@ -315,6 +315,96 @@ class NovaChatViewModelTest {
         advanceUntilIdle()
         assertNull(vm.uiState.value.activeCall)
     }
+
+    @Test
+    fun backupEncryptionPresenceAvatarLikeForwardAndAccountDeletionWork() = runTest {
+        // 1. AES-256-GCM backup crypto round-trip & wrong-password rejection
+        val payload = "Conversas privadas e mídias do usuário".toByteArray(Charsets.UTF_8)
+        val encrypted = com.novachat.security.NovaBackupManager.encryptBytes(payload, "SenhaBackup123")
+        assertTrue(encrypted.size > payload.size)
+        val decrypted = com.novachat.security.NovaBackupManager.decryptBytes(encrypted, "SenhaBackup123")
+        assertTrue(payload.contentEquals(decrypted))
+        var wrongPasswordFailed = false
+        try {
+            com.novachat.security.NovaBackupManager.decryptBytes(encrypted, "SenhaErrada999")
+        } catch (_: IllegalStateException) {
+            wrongPasswordFailed = true
+        }
+        assertTrue(wrongPasswordFailed)
+
+        val repo = FakeNovaRepository()
+        val bruno = repo.signUp("Bruno Silva", "brunosilva", "bruno@novachat.dev", "NovaChat2026").getOrThrow()
+        val carla = repo.signUp("Carla Lima", "carlalima", "carla@novachat.dev", "NovaChat2026").getOrThrow()
+        repo.signOut()
+
+        val vm = NovaChatViewModel(repo)
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        // 2. All 4 presence states work
+        vm.setUserPresence(UserPresence.BUSY)
+        assertEquals(UserPresence.BUSY, vm.uiState.value.userPresence)
+        vm.setUserPresence(UserPresence.UNAVAILABLE)
+        assertEquals(UserPresence.UNAVAILABLE, vm.uiState.value.userPresence)
+        vm.setUserPresence(UserPresence.OFFLINE)
+        assertEquals(UserPresence.OFFLINE, vm.uiState.value.userPresence)
+        vm.setUserPresence(UserPresence.ONLINE)
+        assertEquals(UserPresence.ONLINE, vm.uiState.value.userPresence)
+
+        // 3. Avatar photo & profile edit
+        val fakeAvatar = byteArrayOf(9, 8, 7, 6)
+        vm.updateUserProfile("Ana Paula", "Designer Mobile", fakeAvatar, false)
+        advanceUntilIdle()
+        assertEquals("Ana Paula", vm.uiState.value.userName)
+        assertEquals("Designer Mobile", vm.uiState.value.userBio)
+        assertTrue(vm.uiState.value.userAvatar.photoBytes?.contentEquals(fakeAvatar) == true)
+
+        // 4. Universal like on photo + forwarding to another chat
+        val convBruno = repo.getOrCreateDirectConversation(repo.anaProfile, bruno).getOrThrow()
+        val convCarla = repo.getOrCreateDirectConversation(repo.anaProfile, carla).getOrThrow()
+
+        vm.openConversation(convBruno)
+        advanceUntilIdle()
+        vm.sendAttachment(
+            com.novachat.data.AttachmentPayload(
+                messageType = com.novachat.model.MessageType.IMAGE,
+                caption = "Foto do projeto",
+                mediaBytes = byteArrayOf(1, 2, 3, 4),
+                mediaMime = "image/jpeg",
+                mediaFileName = "projeto.jpg",
+                mediaSizeBytes = 4L
+            )
+        )
+        advanceUntilIdle()
+        val sentImg = vm.uiState.value.activeChat!!.messages.first()
+        vm.toggleLikeMessage(sentImg.id)
+        advanceUntilIdle()
+        val likedImg = vm.uiState.value.activeChat!!.messages.first()
+        assertEquals("❤️", likedImg.reaction)
+        assertTrue(likedImg.likedByMe)
+        assertEquals(1, likedImg.reactionCount)
+
+        // Forward image to Carla's conversation
+        vm.forwardMessageToConversation(convCarla, likedImg)
+        advanceUntilIdle()
+        val carlaMsgs = repo.fetchMessagesForBackup(convCarla)
+        assertEquals(1, carlaMsgs.size)
+        assertEquals(com.novachat.model.MessageType.IMAGE, carlaMsgs.first().messageType)
+
+        // 5. Account deletion rejects wrong password and succeeds with right password
+        var deletedCallback = false
+        vm.deleteAccount("SenhaIncorreta") { deletedCallback = true }
+        advanceUntilIdle()
+        assertTrue(!deletedCallback)
+        assertTrue(vm.uiState.value.isAuthenticated)
+
+        vm.deleteAccount("SenhaForte123") { deletedCallback = true }
+        advanceUntilIdle()
+        assertTrue(deletedCallback)
+        assertTrue(!vm.uiState.value.isAuthenticated)
+    }
 }
 
 private class FakeNovaRepository : NovaRepository {
@@ -394,8 +484,21 @@ private class FakeNovaRepository : NovaRepository {
     override suspend fun reloadEmailVerified(): Result<Boolean> = Result.success(session?.isEmailVerified == true)
     override fun signOut() { session = null }
 
+    override suspend fun deleteAccount(password: String): Result<Unit> {
+        val active = session ?: return Result.failure(IllegalStateException("Sessão expirada."))
+        if (passwords[active.email] != password) {
+            return Result.failure(IllegalStateException("Senha incorreta."))
+        }
+        passwords.remove(active.email)
+        usersFlow.value = usersFlow.value.filterNot { it.uid == active.uid }
+        session = null
+        return Result.success(Unit)
+    }
+
     override fun observeCurrentUser(uid: String): Flow<UserProfile?> = usersFlow.map { l -> l.firstOrNull { it.uid == uid } }
     override fun observeAllUsers(): Flow<List<UserProfile>> = usersFlow
+    override suspend fun fetchUsersByIds(uids: Set<String>): List<UserProfile> =
+        usersFlow.value.filter { it.uid in uids }
     override suspend fun findUserByHandle(handle: String): Result<UserProfile?> =
         Result.success(usersFlow.value.firstOrNull { it.handle == handle })
 
@@ -404,7 +507,26 @@ private class FakeNovaRepository : NovaRepository {
         return Result.success(Unit)
     }
 
-    override suspend fun updateProfile(uid: String, displayName: String, bio: String): Result<Unit> = Result.success(Unit)
+    override suspend fun updateProfile(
+        uid: String,
+        displayName: String,
+        bio: String,
+        avatarPhotoBytes: ByteArray?,
+        removeAvatar: Boolean
+    ): Result<Unit> {
+        usersFlow.value = usersFlow.value.map { u ->
+            if (u.uid != uid) u else u.copy(
+                displayName = displayName,
+                bio = bio,
+                avatarPhotoBytes = when {
+                    removeAvatar -> null
+                    avatarPhotoBytes != null -> avatarPhotoBytes
+                    else -> u.avatarPhotoBytes
+                }
+            )
+        }
+        return Result.success(Unit)
+    }
 
     override fun observeConversations(uid: String): Flow<List<ConversationRecord>> =
         convsFlow.map { list -> list.filter { uid in it.participantIds } }
@@ -439,6 +561,9 @@ private class FakeNovaRepository : NovaRepository {
 
     override fun observeMessages(conversationId: String): Flow<List<MessageRecord>> =
         msgsFlow.map { it[conversationId].orEmpty() }
+
+    override suspend fun fetchMessagesForBackup(conversationId: String): List<MessageRecord> =
+        msgsFlow.value[conversationId].orEmpty()
 
     override suspend fun sendMessage(conversationId: String, me: UserProfile, text: String, replyTo: ReplyReference?): Result<Unit> {
         val cur = msgsFlow.value[conversationId].orEmpty()

@@ -339,7 +339,7 @@ private fun ChatRowItem(
             avatar = chat.avatar,
             size = 50.dp,
             cornerRadius = 17.dp,
-            showOnlineDot = chat.online,
+            presence = if (chat.category == ChatCategory.GROUP) null else chat.presence,
             onlineDotBorderColor = colors.surface1
         )
 

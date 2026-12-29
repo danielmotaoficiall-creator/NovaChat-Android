@@ -17,9 +17,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,9 +55,12 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -103,7 +108,9 @@ import com.novachat.ui.components.AttachmentPickerDialog
 import com.novachat.ui.components.AvatarBadge
 import com.novachat.ui.components.ContactShareDialog
 import com.novachat.ui.components.RichMessageContent
+import com.novachat.ui.components.ShareMessageDialog
 import com.novachat.ui.components.VoiceRecordingBar
+import com.novachat.ui.components.presenceDotColor
 import com.novachat.ui.theme.NovaMotion
 import com.novachat.ui.theme.NovaTheme
 import java.io.File
@@ -111,6 +118,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatDetailScreen(
     uiState: NovaUiState,
@@ -128,7 +136,9 @@ fun ChatDetailScreen(
     onOpenContactChat: (uid: String) -> Unit,
     onShowMessage: (String) -> Unit,
     onToggleMessageActions: (String) -> Unit,
+    onLikeMessage: (String) -> Unit,
     onReactMessage: (String, String) -> Unit,
+    onForwardMessage: (targetConversationId: String, msg: ChatMessage) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onStartReply: (ChatMessage) -> Unit,
     onCancelReply: () -> Unit
@@ -141,6 +151,7 @@ fun ChatDetailScreen(
 
     var showAttachmentDialog by remember { mutableStateOf(false) }
     var showContactDialog by remember { mutableStateOf(false) }
+    var sharingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var isProcessingAttachment by remember { mutableStateOf(false) }
     var pendingCameraAction by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraFilePath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
@@ -390,6 +401,54 @@ fun ChatDetailScreen(
         }
     }
 
+    fun shareMessageExternally(msg: ChatMessage) {
+        when (msg.type) {
+            MessageType.TEXT -> {
+                NovaMediaHelper.shareTextExternally(context, msg.text).onFailure {
+                    onShowMessage(it.message ?: "Não foi possível compartilhar a mensagem.")
+                }
+            }
+            MessageType.CONTACT -> {
+                val summary = buildString {
+                    append(msg.contactName ?: "Contato")
+                    if (!msg.contactHandle.isNullOrBlank()) append(" (@${msg.contactHandle.removePrefix("@")})")
+                    if (!msg.contactPhone.isNullOrBlank()) append(" · ${msg.contactPhone}")
+                }
+                NovaMediaHelper.shareTextExternally(context, summary).onFailure {
+                    onShowMessage(it.message ?: "Não foi possível compartilhar o contato.")
+                }
+            }
+            MessageType.IMAGE, MessageType.VIDEO, MessageType.AUDIO, MessageType.DOCUMENT -> {
+                val caption = msg.text.takeIf { it.isNotBlank() && !it.startsWith("📷") && !it.startsWith("🎬") && !it.startsWith("🎤") }
+                val cached = NovaMediaHelper.getCachedFile(context, msg.id, msg.mediaFileName, msg.mediaMime)
+                if (cached != null) {
+                    NovaMediaHelper.shareFileExternally(context, cached, msg.mediaMime, caption).onFailure {
+                        onShowMessage(it.message ?: "Não foi possível compartilhar o arquivo.")
+                    }
+                    return
+                }
+                val inlineBytes = msg.mediaBytes
+                if (inlineBytes != null && inlineBytes.isNotEmpty()) {
+                    val file = NovaMediaHelper.cacheFile(context, msg.id, msg.mediaFileName, msg.mediaMime, inlineBytes)
+                    NovaMediaHelper.shareFileExternally(context, file, msg.mediaMime, caption).onFailure {
+                        onShowMessage(it.message ?: "Não foi possível compartilhar o arquivo.")
+                    }
+                    return
+                }
+                if (msg.mediaChunkCount > 0) {
+                    onDownloadMedia(msg.id, msg.mediaChunkCount) { bytes ->
+                        val file = NovaMediaHelper.cacheFile(context, msg.id, msg.mediaFileName, msg.mediaMime, bytes)
+                        NovaMediaHelper.shareFileExternally(context, file, msg.mediaMime, caption).onFailure {
+                            onShowMessage(it.message ?: "Não foi possível compartilhar o arquivo.")
+                        }
+                    }
+                } else {
+                    onShowMessage("Arquivo indisponível para compartilhamento.")
+                }
+            }
+        }
+    }
+
     if (chat == null) {
         Column(
             modifier = Modifier
@@ -451,6 +510,16 @@ fun ChatDetailScreen(
         )
     }
 
+    sharingMessage?.let { targetMsg ->
+        ShareMessageDialog(
+            message = targetMsg,
+            chats = uiState.chats,
+            onDismiss = { sharingMessage = null },
+            onForwardToChat = { targetConvId -> onForwardMessage(targetConvId, targetMsg) },
+            onShareExternal = { shareMessageExternally(targetMsg) }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -495,19 +564,15 @@ fun ChatDetailScreen(
                             avatar = chat.avatar,
                             size = 38.dp,
                             cornerRadius = 12.dp,
-                            showOnlineDot = chat.online,
+                            presence = if (isGroup) null else chat.presence,
                             onlineDotBorderColor = colors.surface1
                         )
                         Column {
                             Text(chat.name, style = MaterialTheme.typography.titleMedium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                text = when {
-                                    chat.membersLabel != null -> chat.membersLabel
-                                    chat.online -> "online agora"
-                                    else -> "tempo real"
-                                },
+                                text = chat.membersLabel ?: chat.presence.label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (chat.online) colors.online else colors.text3
+                                color = if (isGroup) colors.text3 else presenceDotColor(chat.presence)
                             )
                         }
                     }
@@ -657,7 +722,20 @@ fun ChatDetailScreen(
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .clickable { onStartReply(msg) }
-                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                                        )
+                                        Icon(
+                                            Icons.Rounded.Share,
+                                            contentDescription = "Compartilhar mensagem",
+                                            tint = colors.text1,
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    onToggleMessageActions(msg.id)
+                                                    sharingMessage = msg
+                                                }
+                                                .padding(3.dp)
                                         )
                                         if (msg.fromMe) {
                                             Icon(
@@ -665,10 +743,10 @@ fun ChatDetailScreen(
                                                 contentDescription = "Apagar mensagem",
                                                 tint = colors.coral,
                                                 modifier = Modifier
-                                                    .size(22.dp)
+                                                    .size(24.dp)
                                                     .clip(CircleShape)
                                                     .clickable { onDeleteMessage(msg.id) }
-                                                    .padding(2.dp)
+                                                    .padding(3.dp)
                                             )
                                         }
                                     }
@@ -691,7 +769,11 @@ fun ChatDetailScreen(
                                                     .border(1.dp, colors.border, shape)
                                             }
                                         )
-                                        .clickable { onToggleMessageActions(msg.id) }
+                                        .combinedClickable(
+                                            onClick = { onToggleMessageActions(msg.id) },
+                                            onDoubleClick = { onLikeMessage(msg.id) },
+                                            onLongClick = { onToggleMessageActions(msg.id) }
+                                        )
                                 ) {
                                     Column {
                                         if (msg.senderName != null && !samePrev) {
@@ -772,7 +854,9 @@ fun ChatDetailScreen(
                                                         }
                                                         else -> onShowMessage("Contato: ${target.contactName ?: "Contato"}")
                                                     }
-                                                }
+                                                },
+                                                onDoubleTapLike = { onLikeMessage(msg.id) },
+                                                onLongPressActions = { onToggleMessageActions(msg.id) }
                                             )
                                             Spacer(Modifier.height(4.dp))
                                             Row(
@@ -780,8 +864,26 @@ fun ChatDetailScreen(
                                                     .align(Alignment.End)
                                                     .padding(horizontal = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 6.dp else 0.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
+                                                Icon(
+                                                    imageVector = if (msg.likedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                    contentDescription = "Curtir mensagem",
+                                                    tint = if (msg.likedByMe) colors.coral else if (msg.fromMe) Color.White.copy(alpha = 0.72f) else colors.text3,
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { onLikeMessage(msg.id) }
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Share,
+                                                    contentDescription = "Compartilhar mensagem",
+                                                    tint = if (msg.fromMe) Color.White.copy(alpha = 0.72f) else colors.text3,
+                                                    modifier = Modifier
+                                                        .size(15.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { sharingMessage = msg }
+                                                )
                                                 Text(
                                                     text = msg.time,
                                                     style = MaterialTheme.typography.labelSmall,
@@ -801,6 +903,7 @@ fun ChatDetailScreen(
                                 }
 
                                 if (msg.reaction != null) {
+                                    val badgeText = if (msg.reactionCount > 1) "${msg.reaction} ${msg.reactionCount}" else msg.reaction
                                     Surface(
                                         shape = CircleShape,
                                         color = colors.surface1,
@@ -808,8 +911,15 @@ fun ChatDetailScreen(
                                         modifier = Modifier
                                             .align(if (msg.fromMe) Alignment.BottomStart else Alignment.BottomEnd)
                                             .padding(top = 4.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onLikeMessage(msg.id) }
                                     ) {
-                                        Text(msg.reaction, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        Text(
+                                            text = badgeText,
+                                            fontSize = 12.sp,
+                                            color = colors.text1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
                                     }
                                 }
                             }

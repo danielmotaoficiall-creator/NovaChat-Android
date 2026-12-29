@@ -1,12 +1,14 @@
 package com.novachat.state
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.novachat.calls.NovaWebRtcEngine
 import com.novachat.calls.WebRtcUiState
+import com.novachat.data.AttachmentPayload
 import com.novachat.data.CallHistoryRecord
 import com.novachat.data.ConversationRecord
 import com.novachat.data.FirebaseNovaRepository
@@ -14,6 +16,7 @@ import com.novachat.data.MessageRecord
 import com.novachat.data.NovaRepository
 import com.novachat.data.StatusRecord
 import com.novachat.data.UserProfile
+import com.novachat.media.NovaMediaHelper
 import com.novachat.model.ActiveCallOverlay
 import com.novachat.model.ArtKind
 import com.novachat.model.AvatarStyle
@@ -42,6 +45,7 @@ import com.novachat.notifications.NovaNotificationManager
 import com.novachat.notifications.NovaReadStore
 import com.novachat.notifications.NovaRealtimeService
 import com.novachat.security.AuthValidator
+import com.novachat.security.NovaBackupManager
 import com.novachat.security.PasswordStrength
 import com.novachat.security.ValidationResult
 import java.time.Instant
@@ -117,6 +121,9 @@ data class NovaUiState(
     val activeCall: ActiveCallOverlay? = null,
     val incomingBanner: IncomingMessageAlert? = null,
     val pendingOpenChatId: String? = null,
+    val backupBusy: Boolean = false,
+    val lastBackupSummary: String? = null,
+    val deleteAccountBusy: Boolean = false,
     val lightboxMedia: LightboxMedia? = null,
     val activeStoryIndex: Int? = null,
     val snackbarMessage: String? = null
@@ -129,7 +136,7 @@ data class NovaUiState(
     val userPresence: UserPresence get() = currentUser?.presence ?: UserPresence.ONLINE
     val userAvatar: AvatarStyle
         get() = currentUser?.let {
-            AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+            AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, it.avatarPhotoBytes)
         } ?: AvatarStyle("NC", 0xFF3B47E0, 0xFF6366F1)
 
     val signupPasswordStrength: PasswordStrength get() = AuthValidator.passwordStrength(signupPassword)
@@ -142,13 +149,15 @@ data class NovaUiState(
                 ContactPerson(
                     id = u.uid,
                     name = u.displayName,
-                    avatar = AvatarStyle(AuthValidator.initialsFrom(u.displayName), u.avatarStartHex, u.avatarEndHex),
+                    avatar = AvatarStyle(AuthValidator.initialsFrom(u.displayName), u.avatarStartHex, u.avatarEndHex, u.avatarPhotoBytes),
                     statusText = when (u.presence) {
-                        UserPresence.ONLINE -> "Online agora"
-                        UserPresence.FOCUSED -> "Focado"
-                        UserPresence.INVISIBLE -> "Offline"
+                        UserPresence.ONLINE -> "Disponível"
+                        UserPresence.BUSY -> "Ocupado"
+                        UserPresence.UNAVAILABLE -> "Indisponível"
+                        UserPresence.OFFLINE -> "Offline"
                     },
                     online = u.presence == UserPresence.ONLINE,
+                    presence = u.presence,
                     favorite = pinnedChatIds.contains(AuthValidator.directConversationId(userUid, u.uid)),
                     role = "@${u.handle}"
                 )
@@ -165,7 +174,7 @@ data class NovaUiState(
                 otherUser?.displayName ?: conv.participantNames[otherUid] ?: "Contato"
             }
             val avatar = if (!isGroup && otherUser != null) {
-                AvatarStyle(AuthValidator.initialsFrom(otherUser.displayName), otherUser.avatarStartHex, otherUser.avatarEndHex)
+                AvatarStyle(AuthValidator.initialsFrom(otherUser.displayName), otherUser.avatarStartHex, otherUser.avatarEndHex, otherUser.avatarPhotoBytes)
             } else {
                 AuthValidator.avatarFor(displayName, conv.id)
             }
@@ -193,7 +202,9 @@ data class NovaUiState(
                         contactName = m.contactName,
                         contactHandle = m.contactHandle,
                         contactPhone = m.contactPhone,
-                        reaction = m.reactions.values.firstOrNull(),
+                        reaction = m.reactions[userUid] ?: m.reactions.values.firstOrNull(),
+                        reactionCount = m.reactions.size,
+                        likedByMe = m.reactions[userUid] == "❤️",
                         replyTo = if (m.replyToId != null && m.replyToSender != null && m.replyToPreview != null) {
                             ReplyReference(m.replyToId, m.replyToSender, m.replyToPreview)
                         } else null
@@ -215,6 +226,7 @@ data class NovaUiState(
                 name = displayName,
                 avatar = avatar,
                 online = !isGroup && otherUser?.presence == UserPresence.ONLINE,
+                presence = if (isGroup) UserPresence.ONLINE else (otherUser?.presence ?: UserPresence.OFFLINE),
                 category = if (isGroup) ChatCategory.GROUP else ChatCategory.DIRECT,
                 membersLabel = if (isGroup) "${conv.participantIds.size} membros" else null,
                 time = formatEpochTime(conv.lastMessageAt),
@@ -239,7 +251,7 @@ data class NovaUiState(
                     else -> conv.participantNames[pid] ?: "Membro"
                 }
                 val avatar = user?.let {
-                    AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+                    AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, it.avatarPhotoBytes)
                 } ?: AuthValidator.avatarFor(name, pid)
                 GroupMember(
                     id = pid,
@@ -263,7 +275,7 @@ data class NovaUiState(
         get() = statusRecords.map { st ->
             val user = allUsers.firstOrNull { it.uid == st.authorUid }
             val avatar = user?.let {
-                AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+                AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, it.avatarPhotoBytes)
             } ?: AuthValidator.avatarFor(st.authorName, st.authorUid)
             StoryItem(
                 id = st.id,
@@ -283,7 +295,7 @@ data class NovaUiState(
             val otherUid = if (isOutgoing) cr.calleeUid else cr.callerUid
             val otherUser = allUsers.firstOrNull { it.uid == otherUid }
             val avatar = otherUser?.let {
-                AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+                AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, it.avatarPhotoBytes)
             } ?: AuthValidator.avatarFor(otherName, otherUid)
             val direction = when {
                 (cr.status == "MISSED" || cr.status == "DECLINED") && !isOutgoing -> CallDirection.MISSED
@@ -441,7 +453,9 @@ class NovaChatViewModel(
         }
         sessionJobs += viewModelScope.launch {
             repository.observeAllUsers().collect { users ->
-                _uiState.update { it.copy(allUsers = users) }
+                if (users.isNotEmpty()) {
+                    mergeKnownUsers(users)
+                }
             }
         }
         sessionJobs += viewModelScope.launch {
@@ -469,6 +483,20 @@ class NovaChatViewModel(
                     }
                 }
                 _uiState.update { it.copy(conversations = convs) }
+
+                // Privacy-preserving lookup: fetch ONLY profiles of users who share a conversation with me
+                val participantUids = convs
+                    .flatMap { it.participantIds }
+                    .filter { it.isNotBlank() && it != uid }
+                    .toSet()
+                if (participantUids.isNotEmpty()) {
+                    launch {
+                        val fetched = repository.fetchUsersByIds(participantUids)
+                        if (fetched.isNotEmpty()) {
+                            mergeKnownUsers(fetched)
+                        }
+                    }
+                }
             }
         }
         sessionJobs += viewModelScope.launch {
@@ -484,6 +512,16 @@ class NovaChatViewModel(
         }
     }
 
+    private fun mergeKnownUsers(incoming: List<UserProfile>) {
+        if (incoming.isEmpty()) return
+        _uiState.update { state ->
+            val merged = LinkedHashMap<String, UserProfile>()
+            state.allUsers.forEach { merged[it.uid] = it }
+            incoming.forEach { merged[it.uid] = it }
+            state.copy(allUsers = merged.values.toList())
+        }
+    }
+
     private fun triggerIncomingMessageNotification(conv: ConversationRecord) {
         val state = _uiState.value
         val isGroup = conv.type == "GROUP"
@@ -496,7 +534,12 @@ class NovaChatViewModel(
             senderUser?.displayName ?: conv.participantNames[conv.lastMessageSenderId] ?: "Nova mensagem"
         }
         val avatar = senderUser?.let {
-            AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+            AvatarStyle(
+                AuthValidator.initialsFrom(it.displayName),
+                it.avatarStartHex,
+                it.avatarEndHex,
+                it.avatarPhotoBytes
+            )
         } ?: AuthValidator.avatarFor(senderName, conv.id)
         val preview = conv.lastMessageText.ifBlank { "Nova mensagem" }
 
@@ -599,7 +642,12 @@ class NovaChatViewModel(
         handledCallIds.add(incoming.id)
         val callerUser = _uiState.value.allUsers.firstOrNull { it.uid == incoming.callerUid }
         val avatar = callerUser?.let {
-            AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+            AvatarStyle(
+                AuthValidator.initialsFrom(it.displayName),
+                it.avatarStartHex,
+                it.avatarEndHex,
+                it.avatarPhotoBytes
+            )
         } ?: AuthValidator.avatarFor(incoming.callerName, incoming.callerUid)
         val convId = AuthValidator.directConversationId(uid, incoming.callerUid)
 
@@ -831,19 +879,247 @@ class NovaChatViewModel(
         showSnackbar("Você saiu da sua conta com segurança.")
     }
 
-    // -------------------------------------------------------------------------
-    // Profile & Presence
-    // -------------------------------------------------------------------------
-    fun cycleUserPresence() {
-        val me = _uiState.value.currentUser ?: return
-        val next = me.presence.next()
-        _uiState.update { it.copy(currentUser = me.copy(presence = next)) }
+    fun deleteAccount(password: String, onDeleted: () -> Unit) {
+        if (_uiState.value.deleteAccountBusy) return
+        if (password.isBlank()) {
+            showSnackbar("Informe sua senha atual para excluir a conta.")
+            return
+        }
+        _uiState.update { it.copy(deleteAccountBusy = true) }
         viewModelScope.launch {
-            repository.updatePresence(me.uid, next).onFailure {
+            repository.deleteAccount(password).fold(
+                onSuccess = {
+                    appContext?.let { NovaRealtimeService.stop(it) }
+                    cancelSessionListeners()
+                    val preservedTheme = _uiState.value.themeMode
+                    val preservedMotion = _uiState.value.reducedMotion
+                    _uiState.value = NovaUiState(
+                        isAuthenticated = false,
+                        themeMode = preservedTheme,
+                        reducedMotion = preservedMotion
+                    )
+                    onDeleted()
+                    showSnackbar("Sua conta foi excluída permanentemente.")
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(deleteAccountBusy = false) }
+                    showSnackbar(err.message ?: "Não foi possível excluir a conta.")
+                }
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Profile, Avatar, Presence & Encrypted Backup
+    // -------------------------------------------------------------------------
+    fun setUserPresence(presence: UserPresence) {
+        val me = _uiState.value.currentUser ?: return
+        _uiState.update { it.copy(currentUser = me.copy(presence = presence)) }
+        viewModelScope.launch {
+            repository.updatePresence(me.uid, presence).onFailure {
                 showSnackbar(it.message ?: "Falha ao atualizar status.")
             }
         }
-        showSnackbar("Status: ${next.label}")
+        showSnackbar("Status: ${presence.label}")
+    }
+
+    fun cycleUserPresence() {
+        val me = _uiState.value.currentUser ?: return
+        setUserPresence(me.presence.next())
+    }
+
+    fun updateUserProfile(
+        displayName: String,
+        bio: String,
+        avatarPhotoBytes: ByteArray? = null,
+        removeAvatar: Boolean = false,
+        onDone: () -> Unit = {}
+    ) {
+        val me = _uiState.value.currentUser ?: return
+        val nameCheck = AuthValidator.validateDisplayName(displayName)
+        if (nameCheck is ValidationResult.Invalid) {
+            showSnackbar(nameCheck.message)
+            return
+        }
+        val cleanName = displayName.trim()
+        val cleanBio = bio.trim().take(120)
+        viewModelScope.launch {
+            repository.updateProfile(
+                uid = me.uid,
+                displayName = cleanName,
+                bio = cleanBio,
+                avatarPhotoBytes = avatarPhotoBytes,
+                removeAvatar = removeAvatar
+            ).fold(
+                onSuccess = {
+                    _uiState.update { state ->
+                        val updatedPhoto = when {
+                            removeAvatar -> null
+                            avatarPhotoBytes != null -> avatarPhotoBytes
+                            else -> state.currentUser?.avatarPhotoBytes
+                        }
+                        state.copy(
+                            currentUser = state.currentUser?.copy(
+                                displayName = cleanName,
+                                bio = cleanBio,
+                                avatarPhotoBytes = updatedPhoto
+                            )
+                        )
+                    }
+                    onDone()
+                    showSnackbar("Perfil atualizado!")
+                },
+                onFailure = { err ->
+                    showSnackbar(err.message ?: "Não foi possível salvar o perfil.")
+                }
+            )
+        }
+    }
+
+    fun exportBackup(
+        context: Context,
+        outputUri: Uri,
+        password: String,
+        onDone: () -> Unit = {}
+    ) {
+        val me = _uiState.value.currentUser ?: return
+        if (_uiState.value.backupBusy) return
+        if (password.length < 6) {
+            showSnackbar("Use uma senha de backup com pelo menos 6 caracteres.")
+            return
+        }
+        _uiState.update { it.copy(backupBusy = true) }
+        viewModelScope.launch {
+            try {
+                val ownConvs = _uiState.value.conversations.filter { me.uid in it.participantIds }
+                val messagesByConv = LinkedHashMap<String, List<MessageRecord>>()
+                for (conv in ownConvs) {
+                    messagesByConv[conv.id] = repository.fetchMessagesForBackup(conv.id)
+                }
+                val result = NovaBackupManager.exportEncryptedBackup(
+                    context = context,
+                    outputUri = outputUri,
+                    ownerUid = me.uid,
+                    password = password,
+                    conversations = ownConvs,
+                    messagesByConv = messagesByConv,
+                    resolveChunkedMedia = { convId, msgId, chunks ->
+                        repository.downloadMessageMedia(convId, msgId, chunks).getOrNull()
+                    }
+                )
+                result.fold(
+                    onSuccess = { stats ->
+                        val sizeText = NovaMediaHelper.formatFileSize(stats.totalBytes)
+                        val summary = "${stats.conversationCount} conversas · ${stats.messageCount} msgs · ${stats.mediaCount} mídias ($sizeText)"
+                        _uiState.update { it.copy(backupBusy = false, lastBackupSummary = summary) }
+                        onDone()
+                        showSnackbar("Backup criptografado salvo! $summary")
+                    },
+                    onFailure = { err ->
+                        _uiState.update { it.copy(backupBusy = false) }
+                        showSnackbar(err.message ?: "Não foi possível concluir o backup.")
+                    }
+                )
+            } catch (e: Exception) {
+                _uiState.update { it.copy(backupBusy = false) }
+                showSnackbar(e.message ?: "Não foi possível concluir o backup.")
+            }
+        }
+    }
+
+    fun restoreBackup(
+        context: Context,
+        inputUri: Uri,
+        password: String,
+        onDone: () -> Unit = {}
+    ) {
+        val me = _uiState.value.currentUser ?: return
+        if (_uiState.value.backupBusy) return
+        if (password.length < 6) {
+            showSnackbar("Informe a senha usada na criação do backup.")
+            return
+        }
+        _uiState.update { it.copy(backupBusy = true) }
+        viewModelScope.launch {
+            val result = NovaBackupManager.importEncryptedBackup(
+                context = context,
+                inputUri = inputUri,
+                expectedOwnerUid = me.uid,
+                password = password
+            )
+            result.fold(
+                onSuccess = { restored ->
+                    var restoredMessages = 0
+                    val existingConvIds = _uiState.value.conversations.map { it.id }.toSet()
+
+                    for (conv in restored.conversations) {
+                        if (me.uid !in conv.participantIds) continue
+                        var targetConvId: String? = if (conv.id in existingConvIds) conv.id else null
+
+                        // Recreate direct conversation if missing and peer still exists
+                        if (targetConvId == null && conv.type == "DIRECT") {
+                            val otherUid = conv.participantIds.firstOrNull { it != me.uid }
+                            if (!otherUid.isNullOrBlank()) {
+                                val peer = _uiState.value.allUsers.firstOrNull { it.uid == otherUid }
+                                    ?: repository.fetchUsersByIds(setOf(otherUid)).firstOrNull()
+                                if (peer != null) {
+                                    mergeKnownUsers(listOf(peer))
+                                    targetConvId = repository.getOrCreateDirectConversation(me, peer).getOrNull()
+                                }
+                            }
+                        }
+                        if (targetConvId == null) continue
+
+                        val existingMsgs = repository.fetchMessagesForBackup(targetConvId)
+                        val existingSignatures = existingMsgs.map { m ->
+                            "${m.messageType.name}|${m.text.trim()}|${m.mediaFileName.orEmpty()}|${m.mediaSizeBytes}"
+                        }.toSet()
+
+                        val msgsToRestore = restored.messagesByConversation[conv.id].orEmpty()
+                        for (m in msgsToRestore) {
+                            val sig = "${m.messageType.name}|${m.text.trim()}|${m.mediaFileName.orEmpty()}|${m.mediaSizeBytes}"
+                            if (sig in existingSignatures) continue
+                            val sendRes = if (m.messageType == MessageType.TEXT) {
+                                repository.sendMessage(targetConvId, me, m.text, null)
+                            } else {
+                                repository.sendAttachmentMessage(
+                                    conversationId = targetConvId,
+                                    me = me,
+                                    payload = AttachmentPayload(
+                                        messageType = m.messageType,
+                                        caption = m.text,
+                                        mediaBytes = m.mediaBytes,
+                                        mediaThumbBytes = m.mediaThumbBytes,
+                                        mediaMime = m.mediaMime,
+                                        mediaFileName = m.mediaFileName,
+                                        mediaSizeBytes = m.mediaSizeBytes,
+                                        mediaDurationMs = m.mediaDurationMs,
+                                        contactUid = m.contactUid,
+                                        contactName = m.contactName,
+                                        contactHandle = m.contactHandle,
+                                        contactPhone = m.contactPhone
+                                    ),
+                                    replyTo = null
+                                )
+                            }
+                            if (sendRes.isSuccess) restoredMessages++
+                        }
+                    }
+
+                    val summary = "Restaurado: $restoredMessages mensagens recuperadas"
+                    _uiState.update { it.copy(backupBusy = false, lastBackupSummary = summary) }
+                    onDone()
+                    showSnackbar(
+                        if (restoredMessages > 0) "$summary com segurança."
+                        else "Backup verificado! Todas as mensagens já estavam atualizadas."
+                    )
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(backupBusy = false) }
+                    showSnackbar(err.message ?: "Não foi possível restaurar o backup.")
+                }
+            )
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -930,6 +1206,7 @@ class NovaChatViewModel(
                     if (user == null) {
                         showSnackbar("Nenhum usuário encontrado com @$clean.")
                     } else {
+                        mergeKnownUsers(listOf(user))
                         _uiState.update { it.copy(addByHandleDialogOpen = false) }
                         repository.getOrCreateDirectConversation(me, user).fold(
                             onSuccess = { convId ->
@@ -985,12 +1262,16 @@ class NovaChatViewModel(
     }
 
     // -------------------------------------------------------------------------
-    // Real-Time Messaging, Reactions, Replies & Delete
+    // Real-Time Messaging, Reactions, Likes, Sharing, Replies & Delete
     // -------------------------------------------------------------------------
     fun updateComposerText(text: String) = _uiState.update { it.copy(composerText = text) }
 
     fun toggleReactionBar(messageId: String) = _uiState.update {
         it.copy(activeReactionMessageId = if (it.activeReactionMessageId == messageId) null else messageId)
+    }
+
+    fun toggleLikeMessage(messageId: String) {
+        reactToMessage(messageId, "❤️")
     }
 
     fun reactToMessage(messageId: String, emoji: String) {
@@ -1002,6 +1283,52 @@ class NovaChatViewModel(
             repository.toggleReaction(convId, messageId, uid, emoji).onFailure {
                 showSnackbar(it.message ?: "Erro ao reagir.")
             }
+        }
+    }
+
+    fun forwardMessageToConversation(targetConversationId: String, msg: ChatMessage) {
+        val me = _uiState.value.currentUser ?: return
+        val sourceConvId = _uiState.value.activeChatId
+        if (targetConversationId.isBlank()) return
+        _uiState.update { it.copy(activeReactionMessageId = null) }
+        viewModelScope.launch {
+            val result = if (msg.type == MessageType.TEXT) {
+                repository.sendMessage(targetConversationId, me, msg.text, null)
+            } else {
+                val resolvedBytes = when {
+                    msg.mediaBytes != null && msg.mediaBytes.isNotEmpty() -> msg.mediaBytes
+                    msg.mediaChunkCount > 0 && sourceConvId.isNotBlank() ->
+                        repository.downloadMessageMedia(sourceConvId, msg.id, msg.mediaChunkCount).getOrNull()
+                    else -> null
+                }
+                if (msg.type != MessageType.CONTACT && (resolvedBytes == null || resolvedBytes.isEmpty())) {
+                    Result.failure(IllegalStateException("Não foi possível carregar o arquivo para encaminhar."))
+                } else {
+                    repository.sendAttachmentMessage(
+                        conversationId = targetConversationId,
+                        me = me,
+                        payload = AttachmentPayload(
+                            messageType = msg.type,
+                            caption = msg.text,
+                            mediaBytes = resolvedBytes,
+                            mediaThumbBytes = msg.mediaThumbBytes,
+                            mediaMime = msg.mediaMime,
+                            mediaFileName = msg.mediaFileName,
+                            mediaSizeBytes = msg.mediaSizeBytes,
+                            mediaDurationMs = msg.mediaDurationMs,
+                            contactUid = msg.contactUid,
+                            contactName = msg.contactName,
+                            contactHandle = msg.contactHandle,
+                            contactPhone = msg.contactPhone
+                        ),
+                        replyTo = null
+                    )
+                }
+            }
+            result.fold(
+                onSuccess = { showSnackbar("Mensagem encaminhada!") },
+                onFailure = { err -> showSnackbar(err.message ?: "Não foi possível encaminhar a mensagem.") }
+            )
         }
     }
 

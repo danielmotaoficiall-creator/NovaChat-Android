@@ -1,6 +1,7 @@
 package com.novachat.data
 
 import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
@@ -10,6 +11,7 @@ import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
@@ -27,6 +29,7 @@ import java.util.UUID
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 
 class FirebaseNovaRepository(
@@ -60,7 +63,17 @@ class FirebaseNovaRepository(
         val doc = userRef.get().await()
         if (doc.exists()) {
             runCatching {
-                userRef.update(mapOf("presence" to UserPresence.ONLINE.name, "lastSeenAt" to now)).await()
+                userRef.update(
+                    mapOf(
+                        "presence" to UserPresence.ONLINE.name,
+                        "lastSeenAt" to now,
+                        "email" to FieldValue.delete()
+                    )
+                ).await()
+            }.onFailure {
+                runCatching {
+                    userRef.update(mapOf("presence" to UserPresence.ONLINE.name, "lastSeenAt" to now)).await()
+                }
             }
             doc.toUserProfile() ?: error("Perfil corrompido.")
         } else {
@@ -151,7 +164,6 @@ class FirebaseNovaRepository(
                     "uid" to profile.uid,
                     "displayName" to profile.displayName,
                     "handle" to profile.handle,
-                    "email" to profile.email,
                     "bio" to profile.bio,
                     "presence" to profile.presence.name,
                     "avatarStartHex" to profile.avatarStartHex,
@@ -185,13 +197,45 @@ class FirebaseNovaRepository(
         if (uid != null) {
             db.collection("users").document(uid).update(
                 mapOf(
-                    "presence" to UserPresence.INVISIBLE.name,
+                    "presence" to UserPresence.OFFLINE.name,
                     "lastSeenAt" to System.currentTimeMillis()
                 )
             )
         }
         auth.signOut()
     }
+
+    override suspend fun deleteAccount(password: String): Result<Unit> = runCatching {
+        val user = auth.currentUser ?: error("Sessão não encontrada.")
+        val email = user.email ?: error("Conta sem e-mail vinculado.")
+        if (password.isBlank()) error("Informe sua senha atual para confirmar a exclusão.")
+
+        // Mandatory reauthentication so an abandoned session cannot delete the account
+        val cred = EmailAuthProvider.getCredential(email, password)
+        user.reauthenticate(cred).await()
+
+        val uid = user.uid
+        val userRef = db.collection("users").document(uid)
+        val userSnap = runCatching { userRef.get().await() }.getOrNull()
+        val handle = userSnap?.getString("handle").orEmpty()
+
+        // Delete user's own status stories
+        runCatching {
+            val myStatuses = db.collection("statuses").whereEqualTo("authorUid", uid).get().await()
+            myStatuses.documents.forEach { doc -> runCatching { doc.reference.delete().await() } }
+        }
+
+        // Release exclusive @handle and delete user profile document
+        if (handle.isNotBlank()) {
+            runCatching { db.collection("usernames").document(handle).delete().await() }
+        }
+        runCatching { userRef.delete().await() }
+
+        // Delete credential from authentication service
+        user.delete().await()
+        auth.signOut()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
     override fun observeCurrentUser(uid: String): Flow<UserProfile?> = callbackFlow {
         val reg = db.collection("users").document(uid).addSnapshotListener { snap, _ ->
@@ -200,14 +244,18 @@ class FirebaseNovaRepository(
         awaitClose { reg.remove() }
     }
 
-    override fun observeAllUsers(): Flow<List<UserProfile>> = callbackFlow {
-        val reg = db.collection("users").limit(100).addSnapshotListener { snap, _ ->
-            val users = snap?.documents?.mapNotNull { it.toUserProfile() }
-                ?.sortedBy { it.displayName.lowercase() }
-                .orEmpty()
-            trySend(users)
+    override fun observeAllUsers(): Flow<List<UserProfile>> = flowOf(emptyList())
+
+    override suspend fun fetchUsersByIds(uids: Set<String>): List<UserProfile> {
+        val clean = uids.filter { it.isNotBlank() }.distinct().take(100)
+        if (clean.isEmpty()) return emptyList()
+        val results = mutableListOf<UserProfile>()
+        for (targetUid in clean) {
+            runCatching {
+                db.collection("users").document(targetUid).get().await().toUserProfile()
+            }.getOrNull()?.let { results.add(it) }
         }
-        awaitClose { reg.remove() }
+        return results.sortedBy { it.displayName.lowercase() }
     }
 
     override suspend fun findUserByHandle(handle: String): Result<UserProfile?> = runCatching {
@@ -220,19 +268,41 @@ class FirebaseNovaRepository(
 
     override suspend fun updatePresence(uid: String, presence: UserPresence): Result<Unit> = runCatching {
         db.collection("users").document(uid).update(
-            mapOf("presence" to presence.name, "lastSeenAt" to System.currentTimeMillis())
+            mapOf(
+                "presence" to presence.name,
+                "lastSeenAt" to System.currentTimeMillis(),
+                "email" to FieldValue.delete()
+            )
         ).await()
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
-    override suspend fun updateProfile(uid: String, displayName: String, bio: String): Result<Unit> = runCatching {
-        db.collection("users").document(uid).update(
-            mapOf(
-                "displayName" to displayName.trim(),
-                "bio" to bio.trim(),
-                "lastSeenAt" to System.currentTimeMillis()
-            )
-        ).await()
+    override suspend fun updateProfile(
+        uid: String,
+        displayName: String,
+        bio: String,
+        avatarPhotoBytes: ByteArray?,
+        removeAvatar: Boolean
+    ): Result<Unit> = runCatching {
+        val cleanName = displayName.trim()
+        val updates = mutableMapOf<String, Any>(
+            "displayName" to cleanName,
+            "bio" to bio.trim(),
+            "lastSeenAt" to System.currentTimeMillis(),
+            "email" to FieldValue.delete()
+        )
+        when {
+            removeAvatar -> updates["avatarPhoto"] = FieldValue.delete()
+            avatarPhotoBytes != null && avatarPhotoBytes.isNotEmpty() -> {
+                updates["avatarPhoto"] = Blob.fromBytes(avatarPhotoBytes)
+            }
+        }
+        db.collection("users").document(uid).update(updates).await()
+        runCatching {
+            auth.currentUser?.updateProfile(
+                UserProfileChangeRequest.Builder().setDisplayName(cleanName).build()
+            )?.await()
+        }
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
@@ -315,6 +385,19 @@ class FirebaseNovaRepository(
                 trySend(list)
             }
         awaitClose { reg.remove() }
+    }
+
+    override suspend fun fetchMessagesForBackup(conversationId: String): List<MessageRecord> {
+        return runCatching {
+            val snap = db.collection("conversations")
+                .document(conversationId)
+                .collection("messages")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .limitToLast(500)
+                .get()
+                .await()
+            snap.documents.mapNotNull { it.toMessageRecord() }
+        }.getOrDefault(emptyList())
     }
 
     override suspend fun sendMessage(
@@ -676,21 +759,21 @@ class FirebaseNovaRepository(
         val uid = getString("uid") ?: return null
         val name = getString("displayName") ?: return null
         val handle = getString("handle") ?: return null
-        val email = getString("email") ?: ""
+        // Never expose another user's private email; only return the signed-in owner's own Auth email
+        val ownEmail = if (auth.currentUser?.uid == uid) auth.currentUser?.email.orEmpty() else ""
         val bio = getString("bio") ?: ""
-        val presence = runCatching {
-            UserPresence.valueOf(getString("presence") ?: UserPresence.ONLINE.name)
-        }.getOrDefault(UserPresence.ONLINE)
+        val presence = UserPresence.fromRaw(getString("presence"))
         val fallbackAvatar = AuthValidator.avatarFor(name, uid)
         return UserProfile(
             uid = uid,
             displayName = name,
             handle = handle,
-            email = email,
+            email = ownEmail,
             bio = bio,
             presence = presence,
             avatarStartHex = getLong("avatarStartHex") ?: fallbackAvatar.startColorHex,
             avatarEndHex = getLong("avatarEndHex") ?: fallbackAvatar.endColorHex,
+            avatarPhotoBytes = getBlob("avatarPhoto")?.toBytes(),
             createdAt = getLong("createdAt") ?: 0L,
             lastSeenAt = getLong("lastSeenAt") ?: 0L
         )

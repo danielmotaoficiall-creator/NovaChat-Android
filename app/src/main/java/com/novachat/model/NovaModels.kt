@@ -9,14 +9,26 @@ enum class NovaThemeMode(val label: String, val subtitle: String) {
 }
 
 enum class UserPresence(val label: String) {
-    ONLINE("Online"),
-    FOCUSED("Focado"),
-    INVISIBLE("Invisível");
+    ONLINE("Disponível"),
+    BUSY("Ocupado"),
+    UNAVAILABLE("Indisponível"),
+    OFFLINE("Offline");
 
     fun next(): UserPresence = when (this) {
-        ONLINE -> FOCUSED
-        FOCUSED -> INVISIBLE
-        INVISIBLE -> ONLINE
+        ONLINE -> BUSY
+        BUSY -> UNAVAILABLE
+        UNAVAILABLE -> OFFLINE
+        OFFLINE -> ONLINE
+    }
+
+    companion object {
+        fun fromRaw(raw: String?): UserPresence = when (raw?.uppercase()) {
+            "ONLINE" -> ONLINE
+            "BUSY", "FOCUSED" -> BUSY
+            "UNAVAILABLE" -> UNAVAILABLE
+            "OFFLINE", "INVISIBLE" -> OFFLINE
+            else -> OFFLINE
+        }
     }
 }
 
@@ -48,8 +60,26 @@ enum class ArtKind {
 data class AvatarStyle(
     val initials: String,
     val startColorHex: Long,
-    val endColorHex: Long
-)
+    val endColorHex: Long,
+    val photoBytes: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AvatarStyle) return false
+        return initials == other.initials &&
+            startColorHex == other.startColorHex &&
+            endColorHex == other.endColorHex &&
+            (photoBytes === other.photoBytes || (photoBytes != null && other.photoBytes != null && photoBytes.contentEquals(other.photoBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = initials.hashCode()
+        result = 31 * result + startColorHex.hashCode()
+        result = 31 * result + endColorHex.hashCode()
+        result = 31 * result + (photoBytes?.size ?: 0)
+        return result
+    }
+}
 
 @Immutable
 data class ReplyReference(
@@ -81,6 +111,8 @@ data class ChatMessage(
     val contactHandle: String? = null,
     val contactPhone: String? = null,
     val reaction: String? = null,
+    val reactionCount: Int = 0,
+    val likedByMe: Boolean = false,
     val replyTo: ReplyReference? = null
 ) {
     override fun equals(other: Any?): Boolean {
@@ -105,6 +137,8 @@ data class ChatMessage(
             contactHandle == other.contactHandle &&
             contactPhone == other.contactPhone &&
             reaction == other.reaction &&
+            reactionCount == other.reactionCount &&
+            likedByMe == other.likedByMe &&
             replyTo == other.replyTo &&
             (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
             (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
@@ -120,6 +154,8 @@ data class ChatMessage(
         result = 31 * result + mediaChunkCount
         result = 31 * result + (mediaFileName?.hashCode() ?: 0)
         result = 31 * result + (reaction?.hashCode() ?: 0)
+        result = 31 * result + reactionCount
+        result = 31 * result + likedByMe.hashCode()
         result = 31 * result + (mediaBytes?.size ?: 0)
         result = 31 * result + (mediaThumbBytes?.size ?: 0)
         return result
@@ -132,6 +168,7 @@ data class ChatThread(
     val name: String,
     val avatar: AvatarStyle,
     val online: Boolean,
+    val presence: UserPresence = UserPresence.OFFLINE,
     val category: ChatCategory,
     val membersLabel: String? = null,
     val time: String,
@@ -171,6 +208,7 @@ data class ContactPerson(
     val avatar: AvatarStyle,
     val statusText: String,
     val online: Boolean,
+    val presence: UserPresence = UserPresence.OFFLINE,
     val favorite: Boolean,
     val role: String
 )

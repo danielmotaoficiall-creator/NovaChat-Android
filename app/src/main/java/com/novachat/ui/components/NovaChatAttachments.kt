@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -419,6 +420,7 @@ fun VoiceRecordingBar(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun RichMessageContent(
     msg: ChatMessage,
@@ -428,7 +430,9 @@ fun RichMessageContent(
     onOpenVideo: (ChatMessage) -> Unit,
     onToggleAudio: (ChatMessage) -> Unit,
     onOpenDocument: (ChatMessage) -> Unit,
-    onContactAction: (ChatMessage) -> Unit
+    onContactAction: (ChatMessage) -> Unit,
+    onDoubleTapLike: () -> Unit = {},
+    onLongPressActions: () -> Unit = {}
 ) {
     val colors = NovaTheme.colors
     val primaryTextColor = if (msg.fromMe) Color.White else colors.text1
@@ -444,7 +448,11 @@ fun RichMessageContent(
                         .heightIn(min = 140.dp, max = 250.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.Black.copy(alpha = 0.25f))
-                        .clickable { onOpenImage(msg) },
+                        .combinedClickable(
+                            onClick = { onOpenImage(msg) },
+                            onDoubleClick = onDoubleTapLike,
+                            onLongClick = onLongPressActions
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (bitmap != null) {
@@ -474,7 +482,12 @@ fun RichMessageContent(
                         .height(185.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFF0E1118))
-                        .clickable(enabled = !isLoadingMedia) { onOpenVideo(msg) },
+                        .combinedClickable(
+                            enabled = !isLoadingMedia,
+                            onClick = { onOpenVideo(msg) },
+                            onDoubleClick = onDoubleTapLike,
+                            onLongClick = onLongPressActions
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (thumb != null) {
@@ -552,6 +565,11 @@ fun RichMessageContent(
             Row(
                 modifier = Modifier
                     .width(236.dp)
+                    .combinedClickable(
+                        onClick = { onToggleAudio(msg) },
+                        onDoubleClick = onDoubleTapLike,
+                        onLongClick = onLongPressActions
+                    )
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -621,7 +639,12 @@ fun RichMessageContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = !isLoadingMedia) { onOpenDocument(msg) },
+                    .combinedClickable(
+                        enabled = !isLoadingMedia,
+                        onClick = { onOpenDocument(msg) },
+                        onDoubleClick = onDoubleTapLike,
+                        onLongClick = onLongPressActions
+                    ),
                 color = if (msg.fromMe) Color.Black.copy(alpha = 0.18f) else colors.surface2
             ) {
                 Row(
@@ -686,7 +709,13 @@ fun RichMessageContent(
                 AuthValidator.avatarFor(name, msg.contactUid ?: name)
             }
             Surface(
-                modifier = Modifier.width(236.dp),
+                modifier = Modifier
+                    .width(236.dp)
+                    .combinedClickable(
+                        onClick = { onContactAction(msg) },
+                        onDoubleClick = onDoubleTapLike,
+                        onLongClick = onLongPressActions
+                    ),
                 shape = RoundedCornerShape(14.dp),
                 color = if (msg.fromMe) Color.Black.copy(alpha = 0.18f) else colors.surface2
             ) {

@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -83,8 +85,20 @@ import com.novachat.model.ArtKind
 import com.novachat.model.AvatarStyle
 import com.novachat.model.LightboxMedia
 import com.novachat.model.StoryItem
+import com.novachat.model.UserPresence
 import com.novachat.ui.theme.NovaMotion
 import com.novachat.ui.theme.NovaTheme
+
+@Composable
+fun presenceDotColor(presence: UserPresence): Color {
+    val colors = NovaTheme.colors
+    return when (presence) {
+        UserPresence.ONLINE -> colors.online
+        UserPresence.BUSY -> colors.coral
+        UserPresence.UNAVAILABLE -> colors.amber
+        UserPresence.OFFLINE -> colors.text3
+    }
+}
 
 @Composable
 fun NovaBrandMark(
@@ -138,10 +152,20 @@ fun AvatarBadge(
     size: Dp = 48.dp,
     cornerRadius: Dp = 16.dp,
     showOnlineDot: Boolean = false,
+    presence: UserPresence? = null,
     onlineDotBorderColor: Color = NovaTheme.colors.canvas,
     modifier: Modifier = Modifier
 ) {
     val colors = NovaTheme.colors
+    val photoBitmap = rememberDecodedBitmap(
+        cacheKey = "av_${avatar.initials}_${avatar.photoBytes?.contentHashCode() ?: 0}",
+        bytes = avatar.photoBytes
+    )
+    val resolvedDotColor: Color? = when {
+        presence != null && presence != UserPresence.OFFLINE -> presenceDotColor(presence)
+        presence == null && showOnlineDot -> colors.online
+        else -> null
+    }
     Box(modifier = modifier.size(size)) {
         Box(
             modifier = Modifier
@@ -154,14 +178,23 @@ fun AvatarBadge(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = avatar.initials,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = (size.value * 0.30f).sp
-            )
+            if (photoBitmap != null) {
+                Image(
+                    bitmap = photoBitmap,
+                    contentDescription = "Foto de perfil",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    text = avatar.initials,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (size.value * 0.30f).sp
+                )
+            }
         }
-        if (showOnlineDot) {
+        if (resolvedDotColor != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -170,7 +203,7 @@ fun AvatarBadge(
                     .background(onlineDotBorderColor)
                     .padding(2.dp)
                     .clip(CircleShape)
-                    .background(colors.online)
+                    .background(resolvedDotColor)
             )
         }
     }

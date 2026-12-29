@@ -191,7 +191,7 @@ fun ContactsScreen(
                                     avatar = ct.avatar,
                                     size = 44.dp,
                                     cornerRadius = 15.dp,
-                                    showOnlineDot = ct.online,
+                                    presence = ct.presence,
                                     onlineDotBorderColor = colors.surface1
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -199,7 +199,7 @@ fun ContactsScreen(
                                     Text(
                                         text = "${ct.statusText} · ${ct.role}",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = if (ct.online) colors.online else colors.text3,
+                                        color = com.novachat.ui.components.presenceDotColor(ct.presence),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

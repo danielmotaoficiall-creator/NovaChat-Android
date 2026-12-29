@@ -252,6 +252,76 @@ object NovaMediaHelper {
         }
     }
 
+    suspend fun prepareAvatarPhoto(
+        context: Context,
+        uri: Uri
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val reportedSize = queryFileSize(context, uri)
+            if (reportedSize != null && reportedSize > MAX_IMAGE_INPUT_BYTES) {
+                error("A foto de perfil excede o limite de 50 MB.")
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val boundsStream = resolver.openInputStream(uri)
+                ?: error("Não foi possível abrir a foto selecionada.")
+            boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                error("Imagem inválida.")
+            }
+            var sample = 1
+            while (bounds.outWidth / sample > 768 || bounds.outHeight / sample > 768) {
+                sample *= 2
+            }
+            val decodeStream = resolver.openInputStream(uri)
+                ?: error("Não foi possível abrir a foto selecionada.")
+            val raw = decodeStream.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: error("Não foi possível decodificar a foto.")
+            val rotated = rotateByExif(context, uri, raw)
+            if (rotated !== raw) raw.recycle()
+            val side = min(rotated.width, rotated.height)
+            val startX = (rotated.width - side) / 2
+            val startY = (rotated.height - side) / 2
+            val square = Bitmap.createBitmap(rotated, startX, startY, side, side)
+            if (square !== rotated) rotated.recycle()
+            val scaled = scaleDownIfNeeded(square, 384)
+            if (scaled !== square) square.recycle()
+            val bytes = compressJpegToTarget(scaled, 95_000)
+            scaled.recycle()
+            if (bytes.isEmpty()) error("Falha ao processar a foto de perfil.")
+            bytes
+        }
+    }
+
+    fun shareTextExternally(context: Context, text: String): Result<Unit> = runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(intent, "Compartilhar mensagem").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
+    fun shareFileExternally(context: Context, file: File, mime: String?, caption: String? = null): Result<Unit> = runCatching {
+        val uri = FileProvider.getUriForFile(context, authority(context), file)
+        val resolvedMime = mime?.takeIf { it.isNotBlank() }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+            ?: "*/*"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = resolvedMime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            if (!caption.isNullOrBlank()) putExtra(Intent.EXTRA_TEXT, caption)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, "Compartilhar mídia").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
     fun openDialer(context: Context, phone: String): Result<Unit> = runCatching {
         val clean = phone.filter { it.isDigit() || it == '+' }
         if (clean.isEmpty()) error("Número de telefone inválido.")

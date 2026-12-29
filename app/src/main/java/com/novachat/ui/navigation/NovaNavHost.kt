@@ -290,7 +290,9 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     },
                     onShowMessage = viewModel::showSnackbar,
                     onToggleMessageActions = viewModel::toggleReactionBar,
+                    onLikeMessage = viewModel::toggleLikeMessage,
                     onReactMessage = viewModel::reactToMessage,
+                    onForwardMessage = viewModel::forwardMessageToConversation,
                     onDeleteMessage = viewModel::deleteMessage,
                     onStartReply = viewModel::startReply,
                     onCancelReply = viewModel::cancelReply
@@ -401,7 +403,14 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                 ProfileHubScreen(
                     uiState = uiState,
                     onOpenQr = { viewModel.setQrSheetOpen(true) },
-                    onCyclePresence = viewModel::cycleUserPresence,
+                    onSelectPresence = viewModel::setUserPresence,
+                    onUpdateProfile = viewModel::updateUserProfile,
+                    onExportBackup = { uri, pass, onDone ->
+                        viewModel.exportBackup(context, uri, pass, onDone)
+                    },
+                    onRestoreBackup = { uri, pass, onDone ->
+                        viewModel.restoreBackup(context, uri, pass, onDone)
+                    },
                     onCopyHandle = {
                         clipboard.setText(AnnotatedString("@${uiState.userHandle}"))
                         viewModel.showSnackbar("@${uiState.userHandle} copiado!")
@@ -410,8 +419,16 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onRefreshVerification = viewModel::refreshEmailVerification,
                     onSelectTheme = viewModel::setThemeMode,
                     onToggleReducedMotion = viewModel::toggleReducedMotion,
+                    onShowMessage = viewModel::showSnackbar,
                     onSignOut = {
                         viewModel.signOut {
+                            navController.navigate(NovaRoutes.WELCOME) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        }
+                    },
+                    onDeleteAccount = { password ->
+                        viewModel.deleteAccount(password) {
                             navController.navigate(NovaRoutes.WELCOME) {
                                 popUpTo(0) { inclusive = true }
                             }
