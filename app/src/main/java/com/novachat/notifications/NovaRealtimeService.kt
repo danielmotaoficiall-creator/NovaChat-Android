@@ -10,10 +10,20 @@ import androidx.core.content.ContextCompat
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
 import com.novachat.model.CallMediaType
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class NovaRealtimeService : Service() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val avatarCache = ConcurrentHashMap<String, ByteArray>()
     private var convListener: ListenerRegistration? = null
     private var callsListener: ListenerRegistration? = null
     private var initialConvLoaded = false
@@ -82,13 +92,43 @@ class NovaRealtimeService : Service() {
                         } else {
                             names[senderId] ?: "Nova mensagem"
                         }
-                        NovaNotificationManager.showMessageNotification(
-                            context = this,
-                            conversationId = doc.id,
-                            senderName = senderLabel,
-                            messageText = text,
-                            timestampMs = lastAt
-                        )
+                        val convId = doc.id
+                        val expectsMediaPreview = text.startsWith("📷") || text.startsWith("🎬")
+                        serviceScope.launch {
+                            val avatarBytes = avatarCache[senderId] ?: runCatching {
+                                db.collection("users").document(senderId).get().await()
+                                    .getBlob("avatarPhoto")?.toBytes()
+                            }.getOrNull()?.also { bytes ->
+                                if (bytes.isNotEmpty()) avatarCache[senderId] = bytes
+                            }
+
+                            val mediaPreviewBytes = if (expectsMediaPreview) {
+                                runCatching {
+                                    val latest = db.collection("conversations")
+                                        .document(convId)
+                                        .collection("messages")
+                                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                                        .limit(1)
+                                        .get()
+                                        .await()
+                                        .documents
+                                        .firstOrNull()
+                                    latest?.getBlob("mediaData")?.toBytes()
+                                        ?: latest?.getBlob("mediaThumb")?.toBytes()
+                                }.getOrNull()
+                            } else null
+
+                            NovaNotificationManager.showMessageNotification(
+                                context = this@NovaRealtimeService,
+                                conversationId = convId,
+                                senderName = senderLabel,
+                                messageText = text,
+                                timestampMs = lastAt,
+                                senderAvatarBytes = avatarBytes,
+                                mediaPreviewBytes = mediaPreviewBytes,
+                                senderSeedId = senderId
+                            )
+                        }
                     }
                 }
             }
@@ -102,7 +142,6 @@ class NovaRealtimeService : Service() {
                 val now = System.currentTimeMillis()
                 if (!initialCallsLoaded) {
                     initialCallsLoaded = true
-                    // Still notify if an incoming call was placed in the last 30 seconds
                 }
                 for (doc in snap.documents) {
                     val callId = doc.getString("id") ?: doc.id
@@ -136,6 +175,8 @@ class NovaRealtimeService : Service() {
         callsListener?.remove()
         convListener = null
         callsListener = null
+        avatarCache.clear()
+        serviceScope.cancel()
         super.onDestroy()
     }
 

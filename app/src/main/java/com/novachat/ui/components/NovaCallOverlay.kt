@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
@@ -422,10 +423,16 @@ fun IncomingMessageBanner(
     preview: String?,
     avatar: AvatarStyle?,
     onOpenChat: () -> Unit,
+    onMarkRead: () -> Unit,
+    onQuickReply: (String) -> Unit,
+    onPauseAutoDismiss: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = NovaTheme.colors
+    var replyOpen by remember(senderName, preview) { mutableStateOf(false) }
+    var replyText by remember(senderName, preview) { mutableStateOf("") }
+
     AnimatedVisibility(
         visible = senderName != null && preview != null,
         enter = slideInVertically { -it } + fadeIn(),
@@ -437,51 +444,136 @@ fun IncomingMessageBanner(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .clickable { onOpenChat() },
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             color = colors.surface1,
-            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.5f)),
-            shadowElevation = 10.dp
+            border = BorderStroke(1.dp, colors.borderStrong),
+            shadowElevation = 14.dp
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                avatar?.let { AvatarBadge(avatar = it, size = 40.dp, cornerRadius = 13.dp) }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = senderName.orEmpty(),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.text1,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = preview.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.text2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "NovaChat · agora",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.text3
+                        )
+                        Text(
+                            text = senderName.orEmpty(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.text1,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = preview.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.text2,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    avatar?.let { AvatarBadge(avatar = it, size = 48.dp, cornerRadius = 24.dp) }
                 }
-                Text(
-                    text = "Abrir",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.accentText,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Icon(
-                    Icons.Rounded.Close,
-                    contentDescription = "Fechar notificação",
-                    tint = colors.text3,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .clickable { onDismiss() }
-                )
+
+                if (replyOpen) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it.take(500) },
+                            placeholder = { Text("Digite sua resposta...", style = MaterialTheme.typography.bodyMedium) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = replyText.isNotBlank()) {
+                                    val msg = replyText.trim()
+                                    if (msg.isNotEmpty()) {
+                                        replyText = ""
+                                        replyOpen = false
+                                        onQuickReply(msg)
+                                    }
+                                },
+                            color = colors.accent
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Enviar resposta",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Text(
+                                text = "Responder",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.accentText,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onPauseAutoDismiss()
+                                        replyOpen = true
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                            )
+                            Text(
+                                text = "Marcar lido",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.accentText,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onMarkRead() }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                            )
+                            Text(
+                                text = "Abrir",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.text2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onOpenChat() }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Fechar notificação",
+                            tint = colors.text3,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .clickable { onDismiss() }
+                        )
+                    }
+                }
             }
         }
     }

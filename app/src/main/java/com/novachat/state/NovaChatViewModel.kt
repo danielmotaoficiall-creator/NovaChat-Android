@@ -556,7 +556,7 @@ class NovaChatViewModel(
         } ?: AuthValidator.avatarFor(senderName, conv.id)
         val preview = conv.lastMessageText.ifBlank { "Nova mensagem" }
 
-        // Native Android heads-up notification ("balão") + sound + vibration
+        // Native Android rich expanded notification + sound + vibration + Direct Reply + Mark Read
         appContext?.let { ctx ->
             if (NovaForegroundTracker.shouldNotifyMessage(conv.id, conv.lastMessageAt)) {
                 NovaNotificationManager.showMessageNotification(
@@ -564,12 +564,14 @@ class NovaChatViewModel(
                     conversationId = conv.id,
                     senderName = senderName,
                     messageText = preview,
-                    timestampMs = conv.lastMessageAt
+                    timestampMs = conv.lastMessageAt,
+                    senderAvatarBytes = senderUser?.avatarPhotoBytes,
+                    senderSeedId = conv.lastMessageSenderId.ifBlank { conv.id }
                 )
             }
         }
 
-        // In-app clickable heads-up banner if user is on another screen
+        // In-app clickable expanded heads-up banner if user is on another screen
         showIncomingBanner(
             IncomingMessageAlert(
                 conversationId = conv.id,
@@ -584,14 +586,45 @@ class NovaChatViewModel(
         bannerJob?.cancel()
         _uiState.update { it.copy(incomingBanner = alert) }
         bannerJob = viewModelScope.launch {
-            delay(4500L)
+            delay(7000L)
             _uiState.update { it.copy(incomingBanner = null) }
         }
+    }
+
+    fun pauseIncomingBannerTimeout() {
+        bannerJob?.cancel()
     }
 
     fun dismissIncomingBanner() {
         bannerJob?.cancel()
         _uiState.update { it.copy(incomingBanner = null) }
+    }
+
+    fun markBannerRead(conversationId: String) {
+        if (conversationId.isBlank()) return
+        val convTs = _uiState.value.conversations.firstOrNull { it.id == conversationId }?.lastMessageAt ?: 0L
+        markConversationRead(conversationId, convTs)
+        dismissIncomingBanner()
+        showSnackbar("Marcada como lida")
+    }
+
+    fun quickReplyFromBanner(conversationId: String, rawText: String) {
+        val me = _uiState.value.currentUser ?: return
+        val check = AuthValidator.validateMessageText(rawText)
+        if (check is ValidationResult.Invalid) {
+            showSnackbar(check.message)
+            return
+        }
+        val clean = rawText.trim()
+        val convTs = _uiState.value.conversations.firstOrNull { it.id == conversationId }?.lastMessageAt ?: 0L
+        markConversationRead(conversationId, convTs)
+        dismissIncomingBanner()
+        viewModelScope.launch {
+            repository.sendMessage(conversationId, me, clean, null).fold(
+                onSuccess = { showSnackbar("Resposta enviada!") },
+                onFailure = { showSnackbar(it.message ?: "Não foi possível enviar a resposta.") }
+            )
+        }
     }
 
     fun requestOpenChatFromNotification(conversationId: String) {

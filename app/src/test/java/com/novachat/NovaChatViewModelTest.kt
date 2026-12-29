@@ -297,7 +297,23 @@ class NovaChatViewModelTest {
         assertNotNull(vm.uiState.value.incomingBanner)
         assertEquals("Oi Ana, chegou a notificação?", vm.uiState.value.incomingBanner?.preview)
 
-        // Opening the conversation clears unread count & banner
+        // Marking as read directly from notification banner clears unread count & banner
+        vm.markBannerRead(convId)
+        testScheduler.runCurrent()
+        assertEquals(0, vm.uiState.value.totalUnreadCount)
+        assertNull(vm.uiState.value.incomingBanner)
+
+        // Quick reply directly from incoming notification banner sends message without opening chat
+        repo.simulateIncomingConversationMessage(convId, daniel.uid, "Consegue responder daqui?")
+        testScheduler.runCurrent()
+        assertNotNull(vm.uiState.value.incomingBanner)
+        vm.quickReplyFromBanner(convId, "Sim, respondido direto da notificação!")
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.incomingBanner)
+        assertEquals(0, vm.uiState.value.totalUnreadCount)
+        assertTrue(repo.fetchMessagesForBackup(convId).any { it.text == "Sim, respondido direto da notificação!" })
+
+        // Opening the conversation keeps unread count cleared
         vm.openConversation(convId)
         testScheduler.runCurrent()
         assertEquals(0, vm.uiState.value.totalUnreadCount)

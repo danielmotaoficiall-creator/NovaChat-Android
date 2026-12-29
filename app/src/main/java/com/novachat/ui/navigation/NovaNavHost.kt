@@ -584,6 +584,15 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     launchSingleTop = true
                 }
             },
+            onMarkRead = {
+                val convId = uiState.incomingBanner?.conversationId ?: return@IncomingMessageBanner
+                viewModel.markBannerRead(convId)
+            },
+            onQuickReply = { replyText ->
+                val convId = uiState.incomingBanner?.conversationId ?: return@IncomingMessageBanner
+                viewModel.quickReplyFromBanner(convId, replyText)
+            },
+            onPauseAutoDismiss = viewModel::pauseIncomingBannerTimeout,
             onDismiss = viewModel::dismissIncomingBanner,
             modifier = Modifier.align(Alignment.TopCenter)
         )
