@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,73 +121,98 @@ fun CallsScreen(
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Criar link de chamada", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                            Text("Compartilhe para voz ou vídeo HD criptografado", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                            Text("Copiar link da sua conta", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                            Text("Convide amigos pelo @${uiState.userHandle}", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.text3)
                     }
                 }
             }
 
-            item(key = "recent_label") {
-                Spacer(Modifier.height(4.dp))
-                Text("RECENTES", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp))
-            }
-
-            items(calls, key = { it.id }) { call ->
-                val isMissed = call.direction == CallDirection.MISSED
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = colors.surface1,
-                    border = BorderStroke(1.dp, colors.border)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            if (calls.isEmpty()) {
+                item(key = "empty_calls") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = colors.surface1,
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                     ) {
-                        AvatarBadge(avatar = call.avatar, size = 44.dp, cornerRadius = 15.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = call.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (isMissed) colors.coral else colors.text1,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (call.direction == CallDirection.OUTGOING) Icons.AutoMirrored.Rounded.CallMade else Icons.AutoMirrored.Rounded.CallReceived,
-                                    contentDescription = null,
-                                    tint = when (call.direction) {
-                                        CallDirection.MISSED -> colors.coral
-                                        CallDirection.INCOMING -> colors.online
-                                        CallDirection.OUTGOING -> colors.text3
-                                    },
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text("${call.timeLabel} · ${call.durationLabel}", style = MaterialTheme.typography.labelSmall, color = colors.text3)
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onStartCall(call) },
-                            color = colors.surface2
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (call.mediaType == CallMediaType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                                    contentDescription = "Ligar novamente",
-                                    tint = colors.accentText,
-                                    modifier = Modifier.size(20.dp)
+                            Text("Nenhuma chamada registrada", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Inicie uma chamada de voz ou vídeo pela aba Contatos ou dentro de qualquer conversa.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.text3,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                item(key = "recent_label") {
+                    Spacer(Modifier.height(4.dp))
+                    Text("RECENTES", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp))
+                }
+
+                items(calls, key = { it.id }) { call ->
+                    val isMissed = call.direction == CallDirection.MISSED
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.surface1,
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AvatarBadge(avatar = call.avatar, size = 44.dp, cornerRadius = 15.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = call.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (isMissed) colors.coral else colors.text1,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (call.direction == CallDirection.OUTGOING) Icons.AutoMirrored.Rounded.CallMade else Icons.AutoMirrored.Rounded.CallReceived,
+                                        contentDescription = null,
+                                        tint = when (call.direction) {
+                                            CallDirection.MISSED -> colors.coral
+                                            CallDirection.INCOMING -> colors.online
+                                            CallDirection.OUTGOING -> colors.text3
+                                        },
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text("${call.timeLabel} · ${call.durationLabel}", style = MaterialTheme.typography.labelSmall, color = colors.text3)
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onStartCall(call) },
+                                color = colors.surface2
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (call.mediaType == CallMediaType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                        contentDescription = "Ligar novamente",
+                                        tint = colors.accentText,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }

@@ -29,12 +29,15 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,21 +63,21 @@ fun ChatsScreen(
     onOpenChat: (String) -> Unit,
     onOpenStatus: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenContacts: () -> Unit,
+    onOpenAddByHandle: () -> Unit,
+    onOpenCreateGroup: () -> Unit,
     onCycleTheme: () -> Unit,
     onSelectFilter: (String) -> Unit
 ) {
     val colors = NovaTheme.colors
-    val filters = listOf("Todas", "Não lidas", "Grupos", "Canais")
-    val pinned = uiState.chats.filter { uiState.pinnedChatIds.contains(it.id) }
+    val filters = listOf("Todas", "Diretas", "Grupos")
     val filteredChats = uiState.chats.filter { chat ->
         when (uiState.chatFilter) {
-            "Não lidas" -> chat.unreadCount > 0
+            "Diretas" -> chat.category == ChatCategory.DIRECT
             "Grupos" -> chat.category == ChatCategory.GROUP
-            "Canais" -> chat.category == ChatCategory.CHANNEL
             else -> true
         }
     }
+    val onlineContacts = uiState.contacts.filter { it.online }.take(8)
 
     Box(
         modifier = Modifier
@@ -101,7 +105,7 @@ fun ChatsScreen(
                     Text("NovaChat", style = MaterialTheme.typography.titleLarge, color = colors.text1)
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
@@ -116,7 +120,7 @@ fun ChatsScreen(
                         )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -125,6 +129,19 @@ fun ChatsScreen(
                             if (uiState.unseenStoriesCount > 0) {
                                 Box(Modifier.size(6.dp).clip(CircleShape).background(colors.accent))
                             }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .clickable { onOpenCreateGroup() },
+                        color = colors.surface1,
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.GroupAdd, contentDescription = "Criar grupo", tint = colors.text2, modifier = Modifier.size(19.dp))
                         }
                     }
 
@@ -161,73 +178,48 @@ fun ChatsScreen(
                 }
             }
 
-            // Main scrollable body with generous bottom clearance for FAB + Floating Pill Nav
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 128.dp)
             ) {
-                // Pinned Rail
-                item(key = "pinned_rail") {
-                    Column(modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("FIXADOS", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
-                            Text("${pinned.size} ativos", style = MaterialTheme.typography.labelSmall, color = colors.text3)
-                        }
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            items(pinned, key = { "pin_${it.id}" }) { chat ->
-                                Column(
-                                    modifier = Modifier
-                                        .width(58.dp)
-                                        .clickable { onOpenChat(chat.id) },
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .border(
-                                                width = 2.dp,
-                                                color = if (chat.online) colors.online else colors.borderStrong,
-                                                shape = CircleShape
-                                            )
-                                            .padding(3.dp)
+                if (onlineContacts.isNotEmpty()) {
+                    item(key = "online_rail") {
+                        Column(modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("ONLINE AGORA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
+                                Text("${onlineContacts.size} ativos", style = MaterialTheme.typography.labelSmall, color = colors.online)
+                            }
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(onlineContacts, key = { "on_${it.id}" }) { ct ->
+                                    Column(
+                                        modifier = Modifier.width(58.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        AvatarBadge(avatar = chat.avatar, size = 48.dp, cornerRadius = 24.dp)
-                                        if (chat.unreadCount > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .size(18.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.accent),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(chat.unreadCount.toString(), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                            }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .border(2.dp, colors.online, CircleShape)
+                                                .padding(3.dp)
+                                        ) {
+                                            AvatarBadge(avatar = ct.avatar, size = 48.dp, cornerRadius = 24.dp)
                                         }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(ct.name.substringBefore(" "), style = MaterialTheme.typography.labelSmall, color = colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Spacer(Modifier.height(5.dp))
-                                    Text(
-                                        text = chat.name.substringBefore(" "),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.text2,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                // Filter Chips
                 item(key = "filter_chips") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
@@ -256,15 +248,44 @@ fun ChatsScreen(
 
                 if (filteredChats.isEmpty()) {
                     item(key = "empty_chats") {
-                        Column(
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(40.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            color = colors.surface1,
+                            border = BorderStroke(1.dp, colors.border)
                         ) {
-                            Text("Nenhuma conversa neste filtro", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                            Spacer(Modifier.height(4.dp))
-                            Text("Toque em \"Todas\" para ver seu histórico completo.", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Nenhuma conversa ainda", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                Text(
+                                    text = "Conecte-se em tempo real buscando alguém pelo @usuario ou criando um grupo com contatos cadastrados.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.text3,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Button(
+                                    onClick = onOpenAddByHandle,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Iniciar conversa por @usuario", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenCreateGroup,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, colors.borderStrong),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Criar novo grupo", color = colors.text1)
+                                }
+                            }
                         }
                     }
                 } else {
@@ -272,7 +293,6 @@ fun ChatsScreen(
                         ChatRowItem(
                             chat = chat,
                             isMuted = uiState.mutedChatIds.contains(chat.id),
-                            isPinned = uiState.pinnedChatIds.contains(chat.id),
                             onClick = { onOpenChat(chat.id) }
                         )
                     }
@@ -280,9 +300,8 @@ fun ChatsScreen(
             }
         }
 
-        // Contextual Compose FAB anchored safely ABOVE FloatingPillBottomBar (zero collision)
         FloatingActionButton(
-            onClick = onOpenContacts,
+            onClick = onOpenAddByHandle,
             containerColor = colors.accent,
             contentColor = Color.White,
             shape = RoundedCornerShape(18.dp),
@@ -292,7 +311,7 @@ fun ChatsScreen(
                 .padding(end = 18.dp, bottom = 92.dp)
                 .size(54.dp)
         ) {
-            Icon(Icons.Rounded.Edit, contentDescription = "Nova conversa")
+            Icon(Icons.Rounded.Edit, contentDescription = "Nova conversa por @usuario")
         }
     }
 }
@@ -301,18 +320,16 @@ fun ChatsScreen(
 private fun ChatRowItem(
     chat: ChatThread,
     isMuted: Boolean,
-    isPinned: Boolean,
     onClick: () -> Unit
 ) {
     val colors = NovaTheme.colors
-    val rowBg = if (chat.unreadCount > 0) colors.surface1 else Color.Transparent
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(rowBg)
+            .background(colors.surface1)
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -323,7 +340,7 @@ private fun ChatRowItem(
             size = 50.dp,
             cornerRadius = 17.dp,
             showOnlineDot = chat.online,
-            onlineDotBorderColor = if (chat.unreadCount > 0) colors.surface1 else colors.canvas
+            onlineDotBorderColor = colors.surface1
         )
 
         Column(modifier = Modifier.weight(1f)) {
@@ -340,7 +357,7 @@ private fun ChatRowItem(
                     Text(
                         text = chat.name,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (chat.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold,
+                        fontWeight = FontWeight.SemiBold,
                         color = colors.text1,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -352,8 +369,7 @@ private fun ChatRowItem(
                 Text(
                     text = chat.time,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (chat.unreadCount > 0) colors.accentText else colors.text3,
-                    fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Medium
+                    color = colors.text3
                 )
             }
 
@@ -361,53 +377,19 @@ private fun ChatRowItem(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (!chat.typing && chat.lastFromMeRead) {
-                        Icon(Icons.Rounded.DoneAll, contentDescription = "Lido", tint = colors.online, modifier = Modifier.size(15.dp))
-                    }
-                    Text(
-                        text = if (chat.typing) "digitando..." else chat.preview,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = when {
-                            chat.typing -> colors.accentText
-                            chat.unreadCount > 0 -> colors.text2
-                            else -> colors.text3
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (chat.lastFromMeRead) {
+                    Icon(Icons.Rounded.DoneAll, contentDescription = "Enviado", tint = colors.online, modifier = Modifier.size(15.dp))
                 }
-
-                Spacer(Modifier.width(8.dp))
-
-                when {
-                    chat.unreadCount > 0 -> {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (isMuted) colors.surface3 else colors.accent)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = chat.unreadCount.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isMuted) colors.text2 else Color.White
-                            )
-                        }
-                    }
-                    isPinned -> {
-                        Icon(Icons.Rounded.PushPin, contentDescription = "Fixado", tint = colors.text3.copy(alpha = 0.7f), modifier = Modifier.size(13.dp))
-                    }
-                }
+                Text(
+                    text = chat.preview,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.text2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

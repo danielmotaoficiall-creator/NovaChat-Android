@@ -11,26 +11,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +52,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novachat.state.NovaUiState
@@ -47,12 +65,26 @@ import com.novachat.ui.theme.NovaTheme
 @Composable
 fun WelcomeScreen(
     uiState: NovaUiState,
+    onEmailChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
     onLoginClick: () -> Unit,
+    onForgotPasswordClick: () -> Unit,
     onCreateAccountClick: () -> Unit,
-    onGuestClick: () -> Unit,
     onCycleTheme: () -> Unit
 ) {
     val colors = NovaTheme.colors
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.borderStrong,
+        focusedContainerColor = colors.surface1,
+        unfocusedContainerColor = colors.surface1,
+        focusedTextColor = colors.text1,
+        unfocusedTextColor = colors.text1,
+        focusedLabelColor = colors.accentText,
+        unfocusedLabelColor = colors.text2
+    )
 
     Box(
         modifier = Modifier
@@ -61,16 +93,19 @@ fun WelcomeScreen(
             .background(
                 Brush.radialGradient(
                     colors = listOf(colors.accent.copy(alpha = 0.14f), Color.Transparent),
-                    center = Offset(520f, 260f),
-                    radius = 780f
+                    center = Offset(520f, 240f),
+                    radius = 760f
                 )
             )
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .imePadding()
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -84,7 +119,7 @@ fun WelcomeScreen(
                     border = BorderStroke(1.dp, colors.border)
                 ) {
                     Text(
-                        text = "Criptografia ponta a ponta",
+                        text = "Autenticação Firebase",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.text2,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -109,41 +144,92 @@ fun WelcomeScreen(
                 }
             }
 
-            Column {
-                NovaBrandMark(size = 64.dp)
-                Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(28.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                NovaBrandMark(size = 58.dp)
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "NOVACHAT 2.0",
+                    text = "NOVACHAT 2.1",
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.accentText,
                     letterSpacing = 1.6.sp
                 )
-                Spacer(Modifier.height(8.dp))
                 Text(
                     text = "Conversas claras.\nPrivacidade real.",
                     style = MaterialTheme.typography.displaySmall,
                     color = colors.text1
                 )
-                Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Mensagens instantâneas, voz cristalina e mídia organizada sem ruído visual. Feito para telas OLED e gestos fluidos.",
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = "Entre com sua conta verificada para conversar em tempo real com proteção no servidor.",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = colors.text2
                 )
-                Spacer(Modifier.height(22.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FeatureProofCard(
-                        title = "Zero Anúncios",
-                        subtitle = "Seus dados ficam no seu aparelho.",
-                        modifier = Modifier.weight(1f)
-                    )
-                    FeatureProofCard(
-                        title = "120 Hz Fluido",
-                        subtitle = "Física natural em cada gesto.",
-                        modifier = Modifier.weight(1f)
-                    )
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = uiState.loginEmail,
+                    onValueChange = onEmailChange,
+                    label = { Text("E-mail") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = uiState.loginPassword,
+                    onValueChange = onPasswordChange,
+                    label = { Text("Senha") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (passwordVisible) "Ocultar senha" else "Mostrar senha",
+                                tint = colors.text2
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onLoginClick() }),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (uiState.loginError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.coralSoft,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = uiState.loginError,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.coral,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    TextButton(onClick = onForgotPasswordClick) {
+                        Text("Esqueci minha senha", color = colors.accentText, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
+
+            Spacer(Modifier.height(16.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
@@ -159,13 +245,9 @@ fun WelcomeScreen(
                     )
                 ) {
                     if (uiState.loginLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White
-                        )
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                         Spacer(Modifier.width(10.dp))
-                        Text("Conectando...", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Autenticando...", color = Color.White, fontWeight = FontWeight.SemiBold)
                     } else {
                         Text("Entrar no NovaChat", color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
@@ -173,6 +255,7 @@ fun WelcomeScreen(
 
                 OutlinedButton(
                     onClick = onCreateAccountClick,
+                    enabled = !uiState.loginLoading,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -185,35 +268,7 @@ fun WelcomeScreen(
                 ) {
                     Text("Criar nova conta", fontWeight = FontWeight.SemiBold)
                 }
-
-                TextButton(
-                    onClick = onGuestClick,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Explorar como convidado", color = colors.text2, style = MaterialTheme.typography.labelLarge)
-                }
             }
-        }
-    }
-}
-
-@Composable
-private fun FeatureProofCard(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier
-) {
-    val colors = NovaTheme.colors
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        color = colors.surface1,
-        border = BorderStroke(1.dp, colors.border)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = colors.text1)
-            Spacer(Modifier.height(3.dp))
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.text3)
         }
     }
 }

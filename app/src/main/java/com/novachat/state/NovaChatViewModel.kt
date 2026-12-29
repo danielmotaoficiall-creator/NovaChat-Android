@@ -2,17 +2,27 @@ package com.novachat.state
 
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.novachat.data.NovaSeedRepository
+import com.novachat.data.CallHistoryRecord
+import com.novachat.data.ConversationRecord
+import com.novachat.data.FirebaseNovaRepository
+import com.novachat.data.MessageRecord
+import com.novachat.data.NovaRepository
+import com.novachat.data.StatusRecord
+import com.novachat.data.UserProfile
 import com.novachat.model.ActiveCallOverlay
 import com.novachat.model.ArtKind
 import com.novachat.model.AvatarStyle
+import com.novachat.model.CallDirection
 import com.novachat.model.CallMediaType
 import com.novachat.model.CallRecord
+import com.novachat.model.ChatCategory
 import com.novachat.model.ChatMessage
 import com.novachat.model.ChatThread
 import com.novachat.model.ContactPerson
 import com.novachat.model.GroupDetail
+import com.novachat.model.GroupMember
 import com.novachat.model.LightboxMedia
 import com.novachat.model.MediaDocument
 import com.novachat.model.MediaPhoto
@@ -23,7 +33,11 @@ import com.novachat.model.ReplyReference
 import com.novachat.model.SharedLink
 import com.novachat.model.StoryItem
 import com.novachat.model.UserPresence
-import java.time.LocalTime
+import com.novachat.security.AuthValidator
+import com.novachat.security.PasswordStrength
+import com.novachat.security.ValidationResult
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,70 +49,317 @@ import kotlinx.coroutines.launch
 
 @Immutable
 data class NovaUiState(
+    val isAuthenticated: Boolean = false,
+    val isEmailVerified: Boolean = false,
+    val currentUser: UserProfile? = null,
     val themeMode: NovaThemeMode = NovaThemeMode.LIGHTS_OUT,
     val reducedMotion: Boolean = false,
-    val userName: String = "Mota Play",
-    val userHandle: String = "motaplay",
-    val userPhone: String = "+55 11 98755-4321",
-    val userBio: String = "Desenvolvedor Android",
-    val userPresence: UserPresence = UserPresence.ONLINE,
-    val chats: List<ChatThread> = NovaSeedRepository.initialChats(),
-    val calls: List<CallRecord> = NovaSeedRepository.initialCalls(),
-    val contacts: List<ContactPerson> = NovaSeedRepository.initialContacts(),
-    val stories: List<StoryItem> = NovaSeedRepository.initialStories(),
-    val groups: Map<String, GroupDetail> = NovaSeedRepository.initialGroups(),
-    val photos: List<MediaPhoto> = NovaSeedRepository.initialPhotos(),
-    val videos: List<MediaVideo> = NovaSeedRepository.initialVideos(),
-    val docs: List<MediaDocument> = NovaSeedRepository.initialDocs(),
-    val links: List<SharedLink> = NovaSeedRepository.initialLinks(),
-    val pinnedChatIds: Set<String> = setOf("ana", "familia", "carlos", "galera"),
-    val mutedChatIds: Set<String> = setOf("galera"),
+    // Auth form state
+    val loginEmail: String = "",
+    val loginPassword: String = "",
+    val loginError: String? = null,
+    val loginLoading: Boolean = false,
+    val signupName: String = "",
+    val signupHandle: String = "",
+    val signupEmail: String = "",
+    val signupPassword: String = "",
+    val signupConfirmPassword: String = "",
+    val signupError: String? = null,
+    val signupLoading: Boolean = false,
+    // Live cloud datasets
+    val allUsers: List<UserProfile> = emptyList(),
+    val conversations: List<ConversationRecord> = emptyList(),
+    val activeMessages: List<MessageRecord> = emptyList(),
+    val statusRecords: List<StatusRecord> = emptyList(),
+    val callRecords: List<CallHistoryRecord> = emptyList(),
+    val seenStatusIds: Set<String> = emptySet(),
+    val pinnedChatIds: Set<String> = emptySet(),
+    val mutedChatIds: Set<String> = emptySet(),
+    // Screen UI state
     val chatFilter: String = "Todas",
     val callFilter: String = "Todas",
     val contactFilter: String = "Todos",
     val contactSearch: String = "",
-    val globalQuery: String = "Compose",
+    val globalQuery: String = "",
     val globalScope: String = "Tudo",
-    val recentSearches: List<String> = listOf("Compose", "Mantiqueira", "Ana", "Android 15"),
+    val recentSearches: List<String> = emptyList(),
     val mediaTab: String = "Fotos",
-    val activeChatId: String = "ana",
-    val activeGroupId: String = "familia",
+    val activeChatId: String = "",
+    val activeGroupId: String = "",
     val composerText: String = "",
+    val sendingMessage: Boolean = false,
     val replyingTo: ReplyReference? = null,
     val activeReactionMessageId: String? = null,
-    val typingIndicatorActive: Boolean = false,
-    val playingAudioMessageId: String? = null,
-    val audioProgress: Float = 0f,
-    val loginLoading: Boolean = false,
-    val signupStep: Int = 1,
-    val signupName: String = "Mota Play",
-    val signupHandle: String = "motaplay",
-    val signupPhone: String = "+55 11 98755-4321",
-    val signupOtp: List<String> = List(6) { "" },
-    val signupVerifying: Boolean = false,
+    // Modals & Overlays
     val qrSheetOpen: Boolean = false,
+    val addByHandleDialogOpen: Boolean = false,
+    val createGroupDialogOpen: Boolean = false,
+    val publishStatusDialogOpen: Boolean = false,
+    val activeCallId: String? = null,
     val activeCall: ActiveCallOverlay? = null,
     val lightboxMedia: LightboxMedia? = null,
     val activeStoryIndex: Int? = null,
     val snackbarMessage: String? = null
 ) {
-    val totalUnreadCount: Int get() = chats.sumOf { it.unreadCount }
+    val userUid: String get() = currentUser?.uid.orEmpty()
+    val userName: String get() = currentUser?.displayName ?: "Usuário"
+    val userHandle: String get() = currentUser?.handle ?: "usuario"
+    val userEmail: String get() = currentUser?.email.orEmpty()
+    val userBio: String get() = currentUser?.bio ?: "Disponível no NovaChat"
+    val userPresence: UserPresence get() = currentUser?.presence ?: UserPresence.ONLINE
+    val userAvatar: AvatarStyle
+        get() = currentUser?.let {
+            AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+        } ?: AvatarStyle("NC", 0xFF3B47E0, 0xFF6366F1)
+
+    val signupPasswordStrength: PasswordStrength get() = AuthValidator.passwordStrength(signupPassword)
+    val isSignupHandleValid: Boolean get() = AuthValidator.validateHandle(signupHandle).isValid
+
+    val contacts: List<ContactPerson>
+        get() = allUsers
+            .filter { it.uid != userUid }
+            .map { u ->
+                ContactPerson(
+                    id = u.uid,
+                    name = u.displayName,
+                    avatar = AvatarStyle(AuthValidator.initialsFrom(u.displayName), u.avatarStartHex, u.avatarEndHex),
+                    statusText = when (u.presence) {
+                        UserPresence.ONLINE -> "Online agora"
+                        UserPresence.FOCUSED -> "Focado"
+                        UserPresence.INVISIBLE -> "Offline"
+                    },
+                    online = u.presence == UserPresence.ONLINE,
+                    favorite = pinnedChatIds.contains(AuthValidator.directConversationId(userUid, u.uid)),
+                    role = "@${u.handle}"
+                )
+            }
+
+    val chats: List<ChatThread>
+        get() = conversations.map { conv ->
+            val isGroup = conv.type == "GROUP"
+            val otherUid = conv.participantIds.firstOrNull { it != userUid }
+            val otherUser = otherUid?.let { id -> allUsers.firstOrNull { it.uid == id } }
+            val displayName = if (isGroup) {
+                conv.title.ifBlank { "Grupo" }
+            } else {
+                otherUser?.displayName ?: conv.participantNames[otherUid] ?: "Contato"
+            }
+            val avatar = if (!isGroup && otherUser != null) {
+                AvatarStyle(AuthValidator.initialsFrom(otherUser.displayName), otherUser.avatarStartHex, otherUser.avatarEndHex)
+            } else {
+                AuthValidator.avatarFor(displayName, conv.id)
+            }
+            val msgs = if (conv.id == activeChatId) {
+                activeMessages.map { m ->
+                    ChatMessage(
+                        id = m.id,
+                        fromMe = m.senderId == userUid,
+                        senderName = if (isGroup && m.senderId != userUid) m.senderName else null,
+                        text = m.text,
+                        time = formatEpochTime(m.createdAt),
+                        isRead = true,
+                        type = MessageType.TEXT,
+                        reaction = m.reactions.values.firstOrNull(),
+                        replyTo = if (m.replyToId != null && m.replyToSender != null && m.replyToPreview != null) {
+                            ReplyReference(m.replyToId, m.replyToSender, m.replyToPreview)
+                        } else null
+                    )
+                }
+            } else {
+                emptyList()
+            }
+
+            ChatThread(
+                id = conv.id,
+                name = displayName,
+                avatar = avatar,
+                online = !isGroup && otherUser?.presence == UserPresence.ONLINE,
+                category = if (isGroup) ChatCategory.GROUP else ChatCategory.DIRECT,
+                membersLabel = if (isGroup) "${conv.participantIds.size} membros" else null,
+                time = formatEpochTime(conv.lastMessageAt),
+                unreadCount = 0,
+                typing = false,
+                preview = conv.lastMessageText.ifBlank { "Sem mensagens ainda" },
+                lastFromMeRead = conv.lastMessageSenderId == userUid,
+                messages = msgs
+            )
+        }
+
+    val activeChat: ChatThread? get() = chats.firstOrNull { it.id == activeChatId }
+
+    val activeGroup: GroupDetail?
+        get() {
+            val conv = conversations.firstOrNull { it.id == activeGroupId && it.type == "GROUP" } ?: return null
+            val members = conv.participantIds.map { pid ->
+                val user = allUsers.firstOrNull { it.uid == pid }
+                val name = when {
+                    pid == userUid -> "${userName} (Você)"
+                    user != null -> user.displayName
+                    else -> conv.participantNames[pid] ?: "Membro"
+                }
+                val avatar = user?.let {
+                    AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+                } ?: AuthValidator.avatarFor(name, pid)
+                GroupMember(
+                    id = pid,
+                    name = name,
+                    avatar = avatar,
+                    isAdmin = pid in conv.adminIds,
+                    online = user?.presence == UserPresence.ONLINE
+                )
+            }
+            return GroupDetail(
+                id = conv.id,
+                name = conv.title,
+                avatar = AuthValidator.avatarFor(conv.title, conv.id),
+                description = conv.description.ifBlank { "Grupo criptografado no NovaChat." },
+                inviteLink = "novachat.app/g/${conv.id.takeLast(8)}",
+                members = members
+            )
+        }
+
+    val stories: List<StoryItem>
+        get() = statusRecords.map { st ->
+            val user = allUsers.firstOrNull { it.uid == st.authorUid }
+            val avatar = user?.let {
+                AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+            } ?: AuthValidator.avatarFor(st.authorName, st.authorUid)
+            StoryItem(
+                id = st.id,
+                authorName = if (st.authorUid == userUid) "Você (${st.authorName})" else st.authorName,
+                avatar = avatar,
+                timeLabel = formatEpochTime(st.createdAt),
+                caption = st.caption,
+                art = st.artKind,
+                seen = st.id in seenStatusIds
+            )
+        }
+
+    val calls: List<CallRecord>
+        get() = callRecords.map { cr ->
+            val isOutgoing = cr.callerUid == userUid
+            val otherName = if (isOutgoing) cr.calleeName else cr.callerName
+            val otherUid = if (isOutgoing) cr.calleeUid else cr.callerUid
+            val otherUser = allUsers.firstOrNull { it.uid == otherUid }
+            val avatar = otherUser?.let {
+                AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+            } ?: AuthValidator.avatarFor(otherName, otherUid)
+            val direction = when {
+                cr.status == "MISSED" && !isOutgoing -> CallDirection.MISSED
+                isOutgoing -> CallDirection.OUTGOING
+                else -> CallDirection.INCOMING
+            }
+            CallRecord(
+                id = cr.id,
+                name = otherName,
+                avatar = avatar,
+                direction = direction,
+                mediaType = cr.mediaType,
+                timeLabel = formatEpochTime(cr.createdAt),
+                durationLabel = when (cr.status) {
+                    "RINGING" -> "Em andamento"
+                    "MISSED" -> "Não atendida"
+                    else -> "Encerrada"
+                }
+            )
+        }
+
+    val totalUnreadCount: Int get() = 0
     val unseenStoriesCount: Int get() = stories.count { !it.seen }
-    val isSignupHandleValid: Boolean get() = signupHandle.trim().length >= 3
-    val isSignupOtpComplete: Boolean get() = signupOtp.size == 6 && signupOtp.all { it.length == 1 && it[0].isDigit() }
-    val activeChat: ChatThread get() = chats.firstOrNull { it.id == activeChatId } ?: chats.first()
-    val activeGroup: GroupDetail get() = groups[activeGroupId] ?: groups.values.first()
+
+    // Shared media placeholders remain cleanly empty until media upload is added
+    val photos: List<MediaPhoto> get() = emptyList()
+    val videos: List<MediaVideo> get() = emptyList()
+    val docs: List<MediaDocument> get() = emptyList()
+    val links: List<SharedLink>
+        get() = activeMessages.mapNotNull { m ->
+            val match = Regex("https?://\\S+").find(m.text) ?: return@mapNotNull null
+            SharedLink(
+                id = m.id,
+                title = m.text.take(60),
+                domain = match.value.removePrefix("https://").removePrefix("http://").take(45),
+                chatName = activeChat?.name ?: "Conversa",
+                dateLabel = formatEpochTime(m.createdAt)
+            )
+        }
+
+    companion object {
+        private val HH_MM = DateTimeFormatter.ofPattern("HH:mm")
+        fun formatEpochTime(epochMillis: Long): String {
+            if (epochMillis <= 0L) return ""
+            return runCatching {
+                Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).format(HH_MM)
+            }.getOrDefault("")
+        }
+    }
 }
 
-class NovaChatViewModel : ViewModel() {
+class NovaChatViewModel(
+    private val repository: NovaRepository = FirebaseNovaRepository()
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(NovaUiState())
     val uiState: StateFlow<NovaUiState> = _uiState.asStateFlow()
 
-    private var audioJob: Job? = null
+    private var sessionJobs: MutableList<Job> = mutableListOf()
+    private var messagesJob: Job? = null
     private var snackbarJob: Job? = null
-    private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
+    init {
+        val existing = repository.currentSession()
+        if (existing != null) {
+            _uiState.update {
+                it.copy(
+                    isAuthenticated = true,
+                    isEmailVerified = existing.isEmailVerified
+                )
+            }
+            startSessionListeners(existing.uid)
+        }
+    }
+
+    private fun startSessionListeners(uid: String) {
+        cancelSessionListeners()
+
+        sessionJobs += viewModelScope.launch {
+            repository.observeCurrentUser(uid).collect { profile ->
+                if (profile != null) {
+                    _uiState.update { it.copy(currentUser = profile) }
+                }
+            }
+        }
+        sessionJobs += viewModelScope.launch {
+            repository.observeAllUsers().collect { users ->
+                _uiState.update { it.copy(allUsers = users) }
+            }
+        }
+        sessionJobs += viewModelScope.launch {
+            repository.observeConversations(uid).collect { convs ->
+                _uiState.update { it.copy(conversations = convs) }
+            }
+        }
+        sessionJobs += viewModelScope.launch {
+            repository.observeStatuses().collect { list ->
+                _uiState.update { it.copy(statusRecords = list) }
+            }
+        }
+        sessionJobs += viewModelScope.launch {
+            repository.observeCalls(uid).collect { list ->
+                _uiState.update { it.copy(callRecords = list) }
+            }
+        }
+    }
+
+    private fun cancelSessionListeners() {
+        sessionJobs.forEach { it.cancel() }
+        sessionJobs.clear()
+        messagesJob?.cancel()
+        messagesJob = null
+    }
+
+    // -------------------------------------------------------------------------
+    // Theme & Accessibility
+    // -------------------------------------------------------------------------
     fun setThemeMode(mode: NovaThemeMode) {
         _uiState.update { it.copy(themeMode = mode) }
     }
@@ -117,391 +378,525 @@ class NovaChatViewModel : ViewModel() {
         _uiState.update { it.copy(reducedMotion = !it.reducedMotion) }
     }
 
-    fun cycleUserPresence() {
-        val next = _uiState.value.userPresence.next()
-        _uiState.update { it.copy(userPresence = next) }
-        showSnackbar("Status alterado para ${next.label}")
-    }
+    // -------------------------------------------------------------------------
+    // Real Authentication (Firebase Auth + Atomic Username Transaction)
+    // -------------------------------------------------------------------------
+    fun updateLoginEmail(v: String) = _uiState.update { it.copy(loginEmail = v, loginError = null) }
+    fun updateLoginPassword(v: String) = _uiState.update { it.copy(loginPassword = v, loginError = null) }
 
-    fun performWelcomeLogin(onSuccess: () -> Unit) {
-        if (_uiState.value.loginLoading) return
-        _uiState.update { it.copy(loginLoading = true) }
-        viewModelScope.launch {
-            delay(500)
-            _uiState.update { it.copy(loginLoading = false) }
-            onSuccess()
-            showSnackbar("Bem-vindo de volta, ${_uiState.value.userName}")
-        }
-    }
+    fun signIn(onSuccess: () -> Unit) {
+        val state = _uiState.value
+        if (state.loginLoading) return
 
-    fun resetSignup() {
-        _uiState.update {
-            it.copy(
-                signupStep = 1,
-                signupOtp = List(6) { "" },
-                signupVerifying = false
-            )
-        }
-    }
-
-    fun updateSignupName(value: String) {
-        _uiState.update { it.copy(signupName = value.take(40)) }
-    }
-
-    fun updateSignupHandle(value: String) {
-        val sanitized = value.filter { it.isLetterOrDigit() || it == '_' || it == '.' }.take(24)
-        _uiState.update { it.copy(signupHandle = sanitized) }
-    }
-
-    fun updateSignupPhone(value: String) {
-        _uiState.update { it.copy(signupPhone = value.take(20)) }
-    }
-
-    fun advanceToOtpStep(): Boolean {
-        if (!_uiState.value.isSignupHandleValid) {
-            showSnackbar("Escolha um @usuario com pelo menos 3 caracteres")
-            return false
-        }
-        _uiState.update { it.copy(signupStep = 2) }
-        return true
-    }
-
-    fun backToSignupStep1() {
-        _uiState.update { it.copy(signupStep = 1) }
-    }
-
-    fun updateOtpDigit(index: Int, rawValue: String) {
-        if (index !in 0..5) return
-        val digit = rawValue.filter { it.isDigit() }.takeLast(1)
-        _uiState.update { state ->
-            val updated = state.signupOtp.toMutableList()
-            updated[index] = digit
-            state.copy(signupOtp = updated)
-        }
-    }
-
-    fun autofillDemoOtp() {
-        _uiState.update { it.copy(signupOtp = listOf("4", "8", "2", "9", "1", "0")) }
-        showSnackbar("Código 482 910 preenchido via SMS Retriever")
-    }
-
-    fun confirmSignupOtp(onSuccess: () -> Unit) {
-        val current = _uiState.value
-        if (current.signupVerifying) return
-        if (!current.isSignupOtpComplete) {
-            showSnackbar("Preencha os 6 dígitos do código SMS")
+        val emailCheck = AuthValidator.validateEmail(state.loginEmail)
+        if (emailCheck is ValidationResult.Invalid) {
+            _uiState.update { it.copy(loginError = emailCheck.message) }
             return
         }
-        _uiState.update { it.copy(signupVerifying = true) }
-        viewModelScope.launch {
-            delay(550)
-            _uiState.update {
-                it.copy(
-                    signupVerifying = false,
-                    userName = it.signupName.ifBlank { "Mota Play" },
-                    userHandle = it.signupHandle.ifBlank { "motaplay" },
-                    userPhone = it.signupPhone.ifBlank { "+55 11 98755-4321" }
-                )
-            }
-            onSuccess()
-            showSnackbar("Conta @${_uiState.value.userHandle} verificada com sucesso!")
+        if (state.loginPassword.isEmpty()) {
+            _uiState.update { it.copy(loginError = "Informe sua senha.") }
+            return
         }
-    }
 
-    fun setChatFilter(filter: String) {
-        _uiState.update { it.copy(chatFilter = filter) }
-    }
-
-    fun setCallFilter(filter: String) {
-        _uiState.update { it.copy(callFilter = filter) }
-    }
-
-    fun setContactFilter(filter: String) {
-        _uiState.update { it.copy(contactFilter = filter) }
-    }
-
-    fun updateContactSearch(query: String) {
-        _uiState.update { it.copy(contactSearch = query) }
-    }
-
-    fun updateGlobalQuery(query: String) {
-        _uiState.update { it.copy(globalQuery = query) }
-    }
-
-    fun setGlobalScope(scope: String) {
-        _uiState.update { it.copy(globalScope = scope) }
-    }
-
-    fun removeRecentSearch(term: String) {
-        _uiState.update { it.copy(recentSearches = it.recentSearches.filterNot { item -> item == term }) }
-    }
-
-    fun setMediaTab(tab: String) {
-        _uiState.update { it.copy(mediaTab = tab) }
-    }
-
-    fun openChat(chatId: String) {
-        val resolvedId = if (_uiState.value.chats.any { it.id == chatId }) chatId else _uiState.value.chats.first().id
-        _uiState.update { state ->
-            state.copy(
-                activeChatId = resolvedId,
-                replyingTo = null,
-                activeReactionMessageId = null,
-                chats = state.chats.map { c ->
-                    if (c.id == resolvedId) c.copy(unreadCount = 0, typing = false) else c
+        _uiState.update { it.copy(loginLoading = true, loginError = null) }
+        viewModelScope.launch {
+            val result = repository.signIn(state.loginEmail, state.loginPassword)
+            result.fold(
+                onSuccess = { profile ->
+                    val session = repository.currentSession()
+                    _uiState.update {
+                        it.copy(
+                            isAuthenticated = true,
+                            isEmailVerified = session?.isEmailVerified == true,
+                            currentUser = profile,
+                            loginLoading = false,
+                            loginPassword = "",
+                            loginError = null
+                        )
+                    }
+                    startSessionListeners(profile.uid)
+                    onSuccess()
+                    showSnackbar("Bem-vindo, ${profile.displayName}")
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            loginLoading = false,
+                            loginError = err.message ?: "Não foi possível entrar."
+                        )
+                    }
                 }
             )
         }
     }
 
-    fun openGroup(groupId: String) {
-        val resolved = if (_uiState.value.groups.containsKey(groupId)) groupId else "familia"
-        _uiState.update { it.copy(activeGroupId = resolved) }
-    }
-
-    fun toggleGroupMute(groupId: String) {
-        val currentlyMuted = _uiState.value.mutedChatIds.contains(groupId)
-        _uiState.update { state ->
-            val updated = state.mutedChatIds.toMutableSet()
-            if (currentlyMuted) updated.remove(groupId) else updated.add(groupId)
-            state.copy(mutedChatIds = updated)
+    fun sendPasswordReset() {
+        val email = _uiState.value.loginEmail
+        val check = AuthValidator.validateEmail(email)
+        if (check is ValidationResult.Invalid) {
+            _uiState.update { it.copy(loginError = "Digite seu e-mail acima para recuperar a senha.") }
+            return
         }
-        showSnackbar(if (currentlyMuted) "Notificações do grupo reativadas" else "Grupo silenciado")
-    }
-
-    fun updateComposerText(text: String) {
-        _uiState.update { it.copy(composerText = text) }
-    }
-
-    fun toggleReactionBar(messageId: String) {
-        _uiState.update { state ->
-            state.copy(
-                activeReactionMessageId = if (state.activeReactionMessageId == messageId) null else messageId
+        viewModelScope.launch {
+            repository.sendPasswordReset(email).fold(
+                onSuccess = { showSnackbar("E-mail de recuperação enviado para ${AuthValidator.normalizeEmail(email)}") },
+                onFailure = { err -> showSnackbar(err.message ?: "Erro ao enviar recuperação.") }
             )
         }
+    }
+
+    fun resetSignupForm() {
+        _uiState.update {
+            it.copy(
+                signupName = "",
+                signupHandle = "",
+                signupEmail = "",
+                signupPassword = "",
+                signupConfirmPassword = "",
+                signupError = null,
+                signupLoading = false
+            )
+        }
+    }
+
+    fun updateSignupName(v: String) = _uiState.update { it.copy(signupName = v.take(40), signupError = null) }
+    fun updateSignupHandle(v: String) = _uiState.update { it.copy(signupHandle = AuthValidator.sanitizeHandle(v), signupError = null) }
+    fun updateSignupEmail(v: String) = _uiState.update { it.copy(signupEmail = v.take(120), signupError = null) }
+    fun updateSignupPassword(v: String) = _uiState.update { it.copy(signupPassword = v.take(128), signupError = null) }
+    fun updateSignupConfirmPassword(v: String) = _uiState.update { it.copy(signupConfirmPassword = v.take(128), signupError = null) }
+
+    fun submitSignup(onSuccess: () -> Unit) {
+        val s = _uiState.value
+        if (s.signupLoading) return
+
+        val checks = listOf(
+            AuthValidator.validateDisplayName(s.signupName),
+            AuthValidator.validateHandle(s.signupHandle),
+            AuthValidator.validateEmail(s.signupEmail),
+            AuthValidator.validatePassword(s.signupPassword),
+            AuthValidator.validatePasswordConfirmation(s.signupPassword, s.signupConfirmPassword)
+        )
+        val firstErr = checks.filterIsInstance<ValidationResult.Invalid>().firstOrNull()
+        if (firstErr != null) {
+            _uiState.update { it.copy(signupError = firstErr.message) }
+            return
+        }
+
+        _uiState.update { it.copy(signupLoading = true, signupError = null) }
+        viewModelScope.launch {
+            repository.signUp(
+                displayName = s.signupName,
+                handle = s.signupHandle,
+                email = s.signupEmail,
+                password = s.signupPassword
+            ).fold(
+                onSuccess = { profile ->
+                    _uiState.update {
+                        it.copy(
+                            isAuthenticated = true,
+                            isEmailVerified = false,
+                            currentUser = profile,
+                            signupLoading = false,
+                            signupPassword = "",
+                            signupConfirmPassword = "",
+                            signupError = null
+                        )
+                    }
+                    startSessionListeners(profile.uid)
+                    onSuccess()
+                    showSnackbar("Conta @${profile.handle} criada! Verifique seu e-mail.")
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            signupLoading = false,
+                            signupError = err.message ?: "Não foi possível criar a conta."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun resendVerificationEmail() {
+        viewModelScope.launch {
+            repository.resendEmailVerification().fold(
+                onSuccess = { showSnackbar("E-mail de verificação reenviado!") },
+                onFailure = { showSnackbar(it.message ?: "Erro ao reenviar.") }
+            )
+        }
+    }
+
+    fun refreshEmailVerification() {
+        viewModelScope.launch {
+            repository.reloadEmailVerified().fold(
+                onSuccess = { verified ->
+                    _uiState.update { it.copy(isEmailVerified = verified) }
+                    showSnackbar(if (verified) "E-mail verificado com sucesso!" else "Ainda não verificado. Confira sua caixa de entrada.")
+                },
+                onFailure = { showSnackbar(it.message ?: "Erro ao atualizar status.") }
+            )
+        }
+    }
+
+    fun signOut(onSignedOut: () -> Unit) {
+        cancelSessionListeners()
+        repository.signOut()
+        val preservedTheme = _uiState.value.themeMode
+        val preservedMotion = _uiState.value.reducedMotion
+        _uiState.value = NovaUiState(
+            isAuthenticated = false,
+            themeMode = preservedTheme,
+            reducedMotion = preservedMotion
+        )
+        onSignedOut()
+        showSnackbar("Você saiu da sua conta com segurança.")
+    }
+
+    // -------------------------------------------------------------------------
+    // Profile & Presence
+    // -------------------------------------------------------------------------
+    fun cycleUserPresence() {
+        val me = _uiState.value.currentUser ?: return
+        val next = me.presence.next()
+        _uiState.update { it.copy(currentUser = me.copy(presence = next)) }
+        viewModelScope.launch {
+            repository.updatePresence(me.uid, next).onFailure {
+                showSnackbar(it.message ?: "Falha ao atualizar status.")
+            }
+        }
+        showSnackbar("Status: ${next.label}")
+    }
+
+    // -------------------------------------------------------------------------
+    // Filters & Search
+    // -------------------------------------------------------------------------
+    fun setChatFilter(filter: String) = _uiState.update { it.copy(chatFilter = filter) }
+    fun setCallFilter(filter: String) = _uiState.update { it.copy(callFilter = filter) }
+    fun setContactFilter(filter: String) = _uiState.update { it.copy(contactFilter = filter) }
+    fun updateContactSearch(query: String) = _uiState.update { it.copy(contactSearch = query) }
+    fun setMediaTab(tab: String) = _uiState.update { it.copy(mediaTab = tab) }
+
+    fun updateGlobalQuery(query: String) {
+        _uiState.update { state ->
+            val recents = if (query.trim().length >= 3 && query.trim() !in state.recentSearches) {
+                (listOf(query.trim()) + state.recentSearches).take(6)
+            } else state.recentSearches
+            state.copy(globalQuery = query, recentSearches = recents)
+        }
+    }
+
+    fun setGlobalScope(scope: String) = _uiState.update { it.copy(globalScope = scope) }
+    fun removeRecentSearch(term: String) = _uiState.update {
+        it.copy(recentSearches = it.recentSearches.filterNot { item -> item == term })
+    }
+
+    // -------------------------------------------------------------------------
+    // Conversations, Direct Chats & Real Groups
+    // -------------------------------------------------------------------------
+    fun openConversation(conversationId: String) {
+        _uiState.update {
+            it.copy(
+                activeChatId = conversationId,
+                activeMessages = emptyList(),
+                replyingTo = null,
+                activeReactionMessageId = null
+            )
+        }
+        messagesJob?.cancel()
+        messagesJob = viewModelScope.launch {
+            repository.observeMessages(conversationId).collect { msgs ->
+                _uiState.update { it.copy(activeMessages = msgs) }
+            }
+        }
+    }
+
+    fun startDirectChatWithUser(otherUid: String, onOpened: () -> Unit) {
+        val me = _uiState.value.currentUser ?: return
+        val other = _uiState.value.allUsers.firstOrNull { it.uid == otherUid } ?: return
+        viewModelScope.launch {
+            repository.getOrCreateDirectConversation(me, other).fold(
+                onSuccess = { convId ->
+                    openConversation(convId)
+                    onOpened()
+                },
+                onFailure = { showSnackbar(it.message ?: "Erro ao abrir conversa.") }
+            )
+        }
+    }
+
+    fun setAddByHandleDialogOpen(open: Boolean) = _uiState.update { it.copy(addByHandleDialogOpen = open) }
+
+    fun findAndOpenChatByHandle(rawHandle: String, onOpened: () -> Unit) {
+        val me = _uiState.value.currentUser ?: return
+        val clean = AuthValidator.sanitizeHandle(rawHandle)
+        if (clean == me.handle) {
+            showSnackbar("Esse é o seu próprio @usuario.")
+            return
+        }
+        val check = AuthValidator.validateHandle(clean)
+        if (check is ValidationResult.Invalid) {
+            showSnackbar(check.message)
+            return
+        }
+        viewModelScope.launch {
+            repository.findUserByHandle(clean).fold(
+                onSuccess = { user ->
+                    if (user == null) {
+                        showSnackbar("Nenhum usuário encontrado com @$clean.")
+                    } else {
+                        _uiState.update { it.copy(addByHandleDialogOpen = false) }
+                        repository.getOrCreateDirectConversation(me, user).fold(
+                            onSuccess = { convId ->
+                                openConversation(convId)
+                                onOpened()
+                            },
+                            onFailure = { showSnackbar(it.message ?: "Erro ao criar conversa.") }
+                        )
+                    }
+                },
+                onFailure = { showSnackbar(it.message ?: "Erro ao buscar usuário.") }
+            )
+        }
+    }
+
+    fun setCreateGroupDialogOpen(open: Boolean) = _uiState.update { it.copy(createGroupDialogOpen = open) }
+
+    fun createGroup(title: String, description: String, memberUids: Set<String>, onCreated: () -> Unit) {
+        val me = _uiState.value.currentUser ?: return
+        val titleCheck = AuthValidator.validateGroupTitle(title)
+        if (titleCheck is ValidationResult.Invalid) {
+            showSnackbar(titleCheck.message)
+            return
+        }
+        val selectedUsers = _uiState.value.allUsers.filter { it.uid in memberUids }
+        if (selectedUsers.isEmpty()) {
+            showSnackbar("Selecione pelo menos 1 contato para o grupo.")
+            return
+        }
+        viewModelScope.launch {
+            repository.createGroupConversation(me, title, description, selectedUsers).fold(
+                onSuccess = { convId ->
+                    _uiState.update { it.copy(createGroupDialogOpen = false) }
+                    openConversation(convId)
+                    onCreated()
+                    showSnackbar("Grupo \"$title\" criado!")
+                },
+                onFailure = { showSnackbar(it.message ?: "Erro ao criar grupo.") }
+            )
+        }
+    }
+
+    fun openGroup(groupId: String) = _uiState.update { it.copy(activeGroupId = groupId) }
+
+    fun toggleGroupMute(groupId: String) {
+        val muted = groupId in _uiState.value.mutedChatIds
+        _uiState.update { s ->
+            val set = s.mutedChatIds.toMutableSet()
+            if (muted) set.remove(groupId) else set.add(groupId)
+            s.copy(mutedChatIds = set)
+        }
+        showSnackbar(if (muted) "Notificações reativadas" else "Grupo silenciado")
+    }
+
+    // -------------------------------------------------------------------------
+    // Real-Time Messaging, Reactions, Replies & Delete
+    // -------------------------------------------------------------------------
+    fun updateComposerText(text: String) = _uiState.update { it.copy(composerText = text) }
+
+    fun toggleReactionBar(messageId: String) = _uiState.update {
+        it.copy(activeReactionMessageId = if (it.activeReactionMessageId == messageId) null else messageId)
     }
 
     fun reactToMessage(messageId: String, emoji: String) {
-        val chatId = _uiState.value.activeChatId
-        _uiState.update { state ->
-            state.copy(
-                activeReactionMessageId = null,
-                chats = state.chats.map { chat ->
-                    if (chat.id != chatId) chat else chat.copy(
-                        messages = chat.messages.map { msg ->
-                            if (msg.id != messageId) msg else msg.copy(
-                                reaction = if (msg.reaction == emoji) null else emoji
-                            )
-                        }
-                    )
-                }
+        val uid = _uiState.value.userUid
+        val convId = _uiState.value.activeChatId
+        if (uid.isEmpty() || convId.isEmpty()) return
+        _uiState.update { it.copy(activeReactionMessageId = null) }
+        viewModelScope.launch {
+            repository.toggleReaction(convId, messageId, uid, emoji).onFailure {
+                showSnackbar(it.message ?: "Erro ao reagir.")
+            }
+        }
+    }
+
+    fun deleteMessage(messageId: String) {
+        val convId = _uiState.value.activeChatId
+        if (convId.isEmpty()) return
+        _uiState.update { it.copy(activeReactionMessageId = null) }
+        viewModelScope.launch {
+            repository.deleteMessage(convId, messageId).fold(
+                onSuccess = { showSnackbar("Mensagem apagada") },
+                onFailure = { showSnackbar(it.message ?: "Sem permissão para apagar.") }
             )
         }
     }
 
     fun startReply(message: ChatMessage) {
-        val chat = _uiState.value.activeChat
-        val sender = if (message.fromMe) "Você" else (message.senderName ?: chat.name)
-        val preview = when (message.type) {
-            MessageType.AUDIO -> "Mensagem de voz (${message.audioDuration ?: "0:18"})"
-            MessageType.PHOTO -> message.text.ifBlank { "Foto" }
-            MessageType.TEXT -> message.text
-        }
+        val sender = if (message.fromMe) "Você" else (message.senderName ?: _uiState.value.activeChat?.name ?: "Contato")
         _uiState.update {
             it.copy(
-                replyingTo = ReplyReference(message.id, sender, preview),
+                replyingTo = ReplyReference(message.id, sender, message.text),
                 activeReactionMessageId = null
             )
         }
     }
 
-    fun cancelReply() {
-        _uiState.update { it.copy(replyingTo = null) }
-    }
+    fun cancelReply() = _uiState.update { it.copy(replyingTo = null) }
 
-    fun sendMessage(simulateReply: Boolean = true) {
+    fun sendMessage() {
         val state = _uiState.value
-        val trimmed = state.composerText.trim()
-        if (trimmed.isEmpty()) return
+        if (state.sendingMessage) return
+        val me = state.currentUser ?: return
+        val convId = state.activeChatId
+        if (convId.isEmpty()) return
 
-        val nowLabel = runCatching { LocalTime.now().format(timeFormatter) }.getOrDefault("19:25")
-        val chatId = state.activeChatId
-        val newMsgId = "m_${System.nanoTime()}"
-        val newMessage = ChatMessage(
-            id = newMsgId,
-            fromMe = true,
-            text = trimmed,
-            time = nowLabel,
-            isRead = false,
-            replyTo = state.replyingTo
-        )
+        val check = AuthValidator.validateMessageText(state.composerText)
+        if (check is ValidationResult.Invalid) {
+            if (state.composerText.isNotEmpty()) showSnackbar(check.message)
+            return
+        }
 
-        _uiState.update { current ->
-            current.copy(
-                composerText = "",
-                replyingTo = null,
-                typingIndicatorActive = simulateReply,
-                chats = current.chats.map { chat ->
-                    if (chat.id != chatId) chat else chat.copy(
-                        preview = trimmed,
-                        time = nowLabel,
-                        lastFromMeRead = true,
-                        messages = chat.messages + newMessage
-                    )
+        val textToSend = state.composerText.trim()
+        val replyRef = state.replyingTo
+        _uiState.update { it.copy(composerText = "", replyingTo = null, sendingMessage = true) }
+
+        viewModelScope.launch {
+            repository.sendMessage(convId, me, textToSend, replyRef).fold(
+                onSuccess = { _uiState.update { it.copy(sendingMessage = false) } },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            sendingMessage = false,
+                            composerText = textToSend,
+                            replyingTo = replyRef
+                        )
+                    }
+                    showSnackbar(err.message ?: "Falha ao enviar mensagem.")
                 }
             )
         }
-
-        if (simulateReply) {
-            viewModelScope.launch {
-                delay(400)
-                _uiState.update { current ->
-                    current.copy(
-                        chats = current.chats.map { chat ->
-                            if (chat.id != chatId) chat else chat.copy(
-                                messages = chat.messages.map { m ->
-                                    if (m.id == newMsgId) m.copy(isRead = true) else m
-                                }
-                            )
-                        }
-                    )
-                }
-                delay(900)
-                val replyText = "Perfeito! O Lights Out estilo X com Material 3 Expressive ficou absurdo."
-                val replyMsg = ChatMessage(
-                    id = "r_${System.nanoTime()}",
-                    fromMe = false,
-                    text = replyText,
-                    time = nowLabel
-                )
-                _uiState.update { current ->
-                    current.copy(
-                        typingIndicatorActive = false,
-                        chats = current.chats.map { chat ->
-                            if (chat.id != chatId) chat else chat.copy(
-                                preview = replyText,
-                                time = nowLabel,
-                                messages = chat.messages + replyMsg
-                            )
-                        }
-                    )
-                }
-            }
-        }
     }
 
-    fun toggleAudioPlayback(messageId: String) {
-        if (_uiState.value.playingAudioMessageId == messageId) {
-            audioJob?.cancel()
-            _uiState.update { it.copy(playingAudioMessageId = null, audioProgress = 0f) }
+    // -------------------------------------------------------------------------
+    // Real-Time Status / Momentos
+    // -------------------------------------------------------------------------
+    fun setPublishStatusDialogOpen(open: Boolean) = _uiState.update { it.copy(publishStatusDialogOpen = open) }
+
+    fun publishStatus(caption: String, artKind: ArtKind) {
+        val me = _uiState.value.currentUser ?: return
+        val check = AuthValidator.validateStatusCaption(caption)
+        if (check is ValidationResult.Invalid) {
+            showSnackbar(check.message)
             return
         }
-        audioJob?.cancel()
-        _uiState.update { it.copy(playingAudioMessageId = messageId, audioProgress = 0.08f) }
-        audioJob = viewModelScope.launch {
-            var p = 0.08f
-            while (p < 1f) {
-                delay(200)
-                p = (p + 0.06f).coerceAtMost(1f)
-                _uiState.update { it.copy(audioProgress = p) }
-            }
-            _uiState.update { it.copy(playingAudioMessageId = null, audioProgress = 0f) }
+        viewModelScope.launch {
+            repository.publishStatus(me, caption, artKind).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(publishStatusDialogOpen = false) }
+                    showSnackbar("Momento publicado para seus contatos!")
+                },
+                onFailure = { showSnackbar(it.message ?: "Erro ao publicar momento.") }
+            )
         }
-    }
-
-    fun publishQuickStory() {
-        val story = StoryItem(
-            id = "st_me_${System.nanoTime()}",
-            authorName = "Você (${_uiState.value.userName})",
-            avatar = NovaSeedRepository.avatarMota,
-            timeLabel = "Agora mesmo",
-            caption = "NovaChat 2.0 rodando nativo em Jetpack Compose no Lights Out OLED.",
-            art = ArtKind.CITY,
-            seen = false
-        )
-        _uiState.update { it.copy(stories = listOf(story) + it.stories) }
-        showSnackbar("Momento publicado para seus contatos!")
     }
 
     fun openStory(index: Int) {
-        val stories = _uiState.value.stories
-        if (index !in stories.indices) return
-        _uiState.update { state ->
-            state.copy(
+        val list = _uiState.value.stories
+        val target = list.getOrNull(index) ?: return
+        _uiState.update {
+            it.copy(
                 activeStoryIndex = index,
-                stories = state.stories.mapIndexed { i, item ->
-                    if (i == index) item.copy(seen = true) else item
-                }
+                seenStatusIds = it.seenStatusIds + target.id
             )
         }
     }
 
     fun stepStory(delta: Int) {
-        val currentIdx = _uiState.value.activeStoryIndex ?: return
-        val next = currentIdx + delta
-        if (next !in _uiState.value.stories.indices) {
-            closeStory()
-        } else {
-            openStory(next)
-        }
+        val current = _uiState.value.activeStoryIndex ?: return
+        val next = current + delta
+        if (next !in _uiState.value.stories.indices) closeStory() else openStory(next)
     }
 
-    fun closeStory() {
-        _uiState.update { it.copy(activeStoryIndex = null) }
-    }
+    fun closeStory() = _uiState.update { it.copy(activeStoryIndex = null) }
 
     fun sendStoryReply(reply: String) {
-        if (reply.isBlank()) return
-        val idx = _uiState.value.activeStoryIndex
-        val author = idx?.let { _uiState.value.stories.getOrNull(it)?.authorName } ?: "contato"
+        val idx = _uiState.value.activeStoryIndex ?: return
+        val stRecord = _uiState.value.statusRecords.getOrNull(idx) ?: return
+        val me = _uiState.value.currentUser ?: return
+        val other = _uiState.value.allUsers.firstOrNull { it.uid == stRecord.authorUid }
         closeStory()
-        showSnackbar("Resposta enviada para $author")
-    }
-
-    fun setQrSheetOpen(open: Boolean) {
-        _uiState.update { it.copy(qrSheetOpen = open) }
-    }
-
-    fun startCall(name: String, avatar: AvatarStyle, mediaType: CallMediaType) {
-        _uiState.update { it.copy(activeCall = ActiveCallOverlay(name, avatar, mediaType)) }
-    }
-
-    fun toggleCallMute() {
-        _uiState.update { state ->
-            state.activeCall?.let { call -> state.copy(activeCall = call.copy(muted = !call.muted)) } ?: state
+        if (other == null || other.uid == me.uid) {
+            showSnackbar("Resposta registrada")
+            return
+        }
+        viewModelScope.launch {
+            repository.getOrCreateDirectConversation(me, other).onSuccess { convId ->
+                repository.sendMessage(
+                    conversationId = convId,
+                    me = me,
+                    text = "Resposta ao seu momento: ${reply.trim()}",
+                    replyTo = null
+                )
+                showSnackbar("Resposta enviada para ${other.displayName}")
+            }
         }
     }
 
-    fun toggleCallSpeaker() {
-        _uiState.update { state ->
-            state.activeCall?.let { call -> state.copy(activeCall = call.copy(speakerOn = !call.speakerOn)) } ?: state
+    // -------------------------------------------------------------------------
+    // Real Call History & Overlays
+    // -------------------------------------------------------------------------
+    fun setQrSheetOpen(open: Boolean) = _uiState.update { it.copy(qrSheetOpen = open) }
+
+    fun startCallWithUser(calleeUid: String, calleeName: String, avatar: AvatarStyle, mediaType: CallMediaType) {
+        val me = _uiState.value.currentUser
+        _uiState.update { it.copy(activeCall = ActiveCallOverlay(calleeName, avatar, mediaType)) }
+        if (me != null && calleeUid.isNotEmpty() && calleeUid != me.uid) {
+            viewModelScope.launch {
+                repository.createCall(me, calleeUid, calleeName, mediaType).onSuccess { callId ->
+                    _uiState.update { it.copy(activeCallId = callId) }
+                }
+            }
         }
+    }
+
+    fun toggleCallMute() = _uiState.update { s ->
+        s.activeCall?.let { c -> s.copy(activeCall = c.copy(muted = !c.muted)) } ?: s
+    }
+
+    fun toggleCallSpeaker() = _uiState.update { s ->
+        s.activeCall?.let { c -> s.copy(activeCall = c.copy(speakerOn = !c.speakerOn)) } ?: s
     }
 
     fun endCall() {
-        _uiState.update { it.copy(activeCall = null) }
+        val callId = _uiState.value.activeCallId
+        _uiState.update { it.copy(activeCall = null, activeCallId = null) }
+        if (callId != null) {
+            viewModelScope.launch { repository.endCall(callId) }
+        }
         showSnackbar("Chamada encerrada")
     }
 
-    fun openLightbox(title: String, subtitle: String, art: ArtKind) {
+    fun openLightbox(title: String, subtitle: String, art: ArtKind) =
         _uiState.update { it.copy(lightboxMedia = LightboxMedia(title, subtitle, art)) }
-    }
 
-    fun closeLightbox() {
-        _uiState.update { it.copy(lightboxMedia = null) }
-    }
+    fun closeLightbox() = _uiState.update { it.copy(lightboxMedia = null) }
 
     fun showSnackbar(message: String) {
         snackbarJob?.cancel()
         _uiState.update { it.copy(snackbarMessage = message) }
         snackbarJob = viewModelScope.launch {
-            delay(2200)
+            delay(2600)
             _uiState.update { it.copy(snackbarMessage = null) }
         }
     }
 
-    fun dismissSnackbar() {
-        snackbarJob?.cancel()
-        _uiState.update { it.copy(snackbarMessage = null) }
+    companion object {
+        val Factory: ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return NovaChatViewModel(FirebaseNovaRepository()) as T
+            }
+        }
     }
 }

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Notifications
@@ -44,11 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.novachat.model.ArtKind
 import com.novachat.model.CallMediaType
 import com.novachat.state.NovaUiState
 import com.novachat.ui.components.AvatarBadge
-import com.novachat.ui.components.EditorialArtCanvas
 import com.novachat.ui.theme.NovaTheme
 
 @Composable
@@ -60,12 +56,26 @@ fun GroupDetailScreen(
     onCallGroup: (CallMediaType) -> Unit,
     onOpenMedia: () -> Unit,
     onCopyInvite: (String) -> Unit,
-    onOpenLightbox: (String, String, ArtKind) -> Unit,
-    onOpenMemberChat: (String) -> Unit,
-    onFeedback: (String) -> Unit
+    onOpenMemberChat: (String) -> Unit
 ) {
     val colors = NovaTheme.colors
     val group = uiState.activeGroup
+
+    if (group == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.canvas)
+                .statusBarsPadding()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Grupo não encontrado.", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+        }
+        return
+    }
+
     val isMuted = uiState.mutedChatIds.contains(group.id)
 
     Column(
@@ -89,15 +99,7 @@ fun GroupDetailScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = colors.text1)
             }
             Text("Detalhes do grupo", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-            Text(
-                text = "Editar",
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.accentText,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { onFeedback("Edição disponível para Admins") }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
+            Spacer(Modifier.size(40.dp))
         }
         HorizontalDivider(color = colors.border)
 
@@ -116,7 +118,7 @@ fun GroupDetailScreen(
                     Text(group.name, style = MaterialTheme.typography.headlineSmall, color = colors.text1)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Grupo · ${group.members.size} membros · Criptografado",
+                        "Grupo · ${group.members.size} membros · Protegido no Firestore",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.text3
                     )
@@ -172,7 +174,7 @@ fun GroupDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Link de convite", style = MaterialTheme.typography.labelSmall, color = colors.text3)
+                                Text("Identificador do grupo", style = MaterialTheme.typography.labelSmall, color = colors.text3)
                                 Text(group.inviteLink, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Surface(
@@ -195,34 +197,9 @@ fun GroupDetailScreen(
                 }
             }
 
-            item(key = "recent_media") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("MÍDIA RECENTE", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
-                        Text("Ver tudo", style = MaterialTheme.typography.labelMedium, color = colors.accentText, modifier = Modifier.clickable { onOpenMedia() })
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        uiState.photos.take(4).forEach { photo ->
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onOpenLightbox(photo.title, "${photo.dateLabel} · ${group.name}", photo.art) }
-                            ) {
-                                EditorialArtCanvas(kind = photo.art, modifier = Modifier.fillMaxSize())
-                            }
-                        }
-                    }
-                }
-            }
-
             item(key = "members_card") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("MEMBROS (${group.members.size})", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
-                        Text("+ Adicionar", style = MaterialTheme.typography.labelMedium, color = colors.accentText, modifier = Modifier.clickable { onFeedback("Convite enviado para novo membro") })
-                    }
+                    Text("MEMBROS (${group.members.size})", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp))
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = colors.surface1,
@@ -233,7 +210,7 @@ fun GroupDetailScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable(enabled = mb.id != "mota") { onOpenMemberChat(mb.id) }
+                                        .clickable(enabled = mb.id != uiState.userUid) { onOpenMemberChat(mb.id) }
                                         .padding(horizontal = 14.dp, vertical = 11.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
@@ -265,26 +242,6 @@ fun GroupDetailScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            item(key = "leave_group") {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { onFeedback("Confirmação necessária para sair do grupo") },
-                    color = colors.coralSoft
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 14.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = colors.coral, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(8.dp))
-                        Text("Sair do grupo", style = MaterialTheme.typography.labelLarge, color = colors.coral)
                     }
                 }
             }

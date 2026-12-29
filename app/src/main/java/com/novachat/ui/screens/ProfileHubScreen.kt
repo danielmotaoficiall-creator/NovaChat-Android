@@ -15,16 +15,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SlowMotionVideo
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Verified
@@ -40,12 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.novachat.data.NovaSeedRepository
 import com.novachat.model.NovaThemeMode
 import com.novachat.model.UserPresence
 import com.novachat.state.NovaUiState
@@ -57,10 +57,12 @@ fun ProfileHubScreen(
     uiState: NovaUiState,
     onOpenQr: () -> Unit,
     onCyclePresence: () -> Unit,
-    onCopyPhone: () -> Unit,
+    onCopyHandle: () -> Unit,
+    onResendVerification: () -> Unit,
+    onRefreshVerification: () -> Unit,
     onSelectTheme: (NovaThemeMode) -> Unit,
     onToggleReducedMotion: () -> Unit,
-    onSettingTap: (String) -> Unit
+    onSignOut: () -> Unit
 ) {
     val colors = NovaTheme.colors
     val presenceColor = when (uiState.userPresence) {
@@ -117,7 +119,7 @@ fun ProfileHubScreen(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             AvatarBadge(
-                                avatar = NovaSeedRepository.avatarMota,
+                                avatar = uiState.userAvatar,
                                 size = 64.dp,
                                 cornerRadius = 20.dp,
                                 showOnlineDot = uiState.userPresence == UserPresence.ONLINE,
@@ -126,9 +128,11 @@ fun ProfileHubScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Text(uiState.userName, style = MaterialTheme.typography.titleLarge, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Icon(Icons.Rounded.Verified, contentDescription = "Verificado", tint = colors.accent, modifier = Modifier.size(17.dp))
+                                    if (uiState.isEmailVerified) {
+                                        Icon(Icons.Rounded.Verified, contentDescription = "E-mail verificado", tint = colors.accent, modifier = Modifier.size(17.dp))
+                                    }
                                 }
-                                Text(uiState.userBio, style = MaterialTheme.typography.bodyMedium, color = colors.text2)
+                                Text(uiState.userEmail, style = MaterialTheme.typography.bodyMedium, color = colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(6.dp))
                                 Surface(
                                     modifier = Modifier.clip(CircleShape).clickable { onCyclePresence() },
@@ -155,11 +159,11 @@ fun ProfileHubScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text("Telefone", style = MaterialTheme.typography.labelSmall, color = colors.text3)
-                                Text(uiState.userPhone, style = MaterialTheme.typography.labelLarge, color = colors.text1)
+                                Text("Seu @usuario (exclusivo)", style = MaterialTheme.typography.labelSmall, color = colors.text3)
+                                Text("@${uiState.userHandle}", style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace, color = colors.accentText)
                             }
                             Surface(
-                                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onCopyPhone() },
+                                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onCopyHandle() },
                                 color = colors.surface2
                             ) {
                                 Row(
@@ -169,6 +173,44 @@ fun ProfileHubScreen(
                                 ) {
                                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.text2, modifier = Modifier.size(14.dp))
                                     Text("Copiar", style = MaterialTheme.typography.labelMedium, color = colors.text2)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Email Verification Banner if not verified yet
+            if (!uiState.isEmailVerified) {
+                item(key = "verify_email_card") {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.accentSoft,
+                        border = BorderStroke(1.dp, colors.accent)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.MarkEmailRead, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(20.dp))
+                                Text("Confirme seu e-mail", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                            }
+                            Text(
+                                "Enviamos um link de confirmação para ${uiState.userEmail}. Confirme para ativar o selo verificado da sua conta.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.text2
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(
+                                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onRefreshVerification() },
+                                    color = colors.accent
+                                ) {
+                                    Text("Já verifiquei", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                                }
+                                Surface(
+                                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onResendVerification() },
+                                    color = colors.surface1,
+                                    border = BorderStroke(1.dp, colors.borderStrong)
+                                ) {
+                                    Text("Reenviar e-mail", color = colors.text1, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                                 }
                             }
                         }
@@ -199,7 +241,6 @@ fun ProfileHubScreen(
                                     }
                                 }
 
-                                // 3-Way Segmented Selector (Lights Out X / Ink Dark / Warm Ceramic)
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = colors.canvas,
@@ -268,54 +309,70 @@ fun ProfileHubScreen(
                 }
             }
 
-            // Unified Monochrome/Tonal System Settings (zero rainbow iOS icons)
-            item(key = "account_group") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("CONTA & SISTEMA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 6.dp))
+            // Security Info & Real Sign Out
+            item(key = "security_and_logout") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("SEGURANÇA DA SESSÃO", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 6.dp))
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = colors.surface1,
                         border = BorderStroke(1.dp, colors.border)
                     ) {
                         Column {
-                            SettingsRow(Icons.Outlined.Shield, "Privacidade e Segurança", "Verificação em 2 etapas, biometria") { onSettingTap("Privacidade e Segurança") }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(38.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Outlined.Shield, contentDescription = null, tint = colors.online, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column {
+                                    Text("Proteção Firebase + Regras Rígidas", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                    Text("Autenticação e permissão de chat validadas no servidor", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                                }
+                            }
                             HorizontalDivider(color = colors.border)
-                            SettingsRow(Icons.Outlined.Storage, "Armazenamento e Dados", "1,4 GB em uso · Download inteligente") { onSettingTap("Armazenamento e Dados") }
-                            HorizontalDivider(color = colors.border)
-                            SettingsRow(Icons.Outlined.Language, "Idioma", "Português (Brasil)") { onSettingTap("Idioma") }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(38.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Outlined.Language, contentDescription = null, tint = colors.text2, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column {
+                                    Text("Idioma", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                    Text("Português (Brasil) · NovaChat v2.1", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                                }
+                            }
+                        }
+                    }
+
+                    // Real Sign Out Button
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { onSignOut() },
+                        color = colors.coralSoft
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 15.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = colors.coral, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sair da conta", style = MaterialTheme.typography.labelLarge, color = colors.coral)
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    val colors = NovaTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(38.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = colors.text2, modifier = Modifier.size(20.dp))
-            }
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = colors.text1)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.text3, modifier = Modifier.size(18.dp))
     }
 }

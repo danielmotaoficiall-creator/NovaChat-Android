@@ -1,11 +1,25 @@
 package com.novachat
 
+import com.novachat.data.AuthSession
+import com.novachat.data.CallHistoryRecord
+import com.novachat.data.ConversationRecord
+import com.novachat.data.MessageRecord
+import com.novachat.data.NovaRepository
+import com.novachat.data.StatusRecord
+import com.novachat.data.UserProfile
+import com.novachat.model.ArtKind
 import com.novachat.model.CallMediaType
 import com.novachat.model.NovaThemeMode
+import com.novachat.model.ReplyReference
 import com.novachat.model.UserPresence
+import com.novachat.security.AuthValidator
+import com.novachat.security.PasswordStrength
 import com.novachat.state.NovaChatViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -36,132 +50,313 @@ class NovaChatViewModelTest {
     }
 
     @Test
-    fun defaultThemeIsLightsOutAndCyclesAcrossAllThreeThemes() = runTest {
-        val vm = NovaChatViewModel()
-        assertEquals(NovaThemeMode.LIGHTS_OUT, vm.uiState.value.themeMode)
+    fun authValidatorEnforcesEmailPasswordHandleAndPayloadBounds() {
+        // Email
+        assertFalse(AuthValidator.validateEmail("invalido").isValid)
+        assertFalse(AuthValidator.validateEmail("").isValid)
+        assertTrue(AuthValidator.validateEmail("  Daniel@Example.com ").isValid)
 
-        vm.cycleThemeMode()
+        // Reserved and malformed handles
+        assertFalse(AuthValidator.validateHandle("ab").isValid)
+        assertFalse(AuthValidator.validateHandle("admin").isValid)
+        assertFalse(AuthValidator.validateHandle("novachat").isValid)
+        assertFalse(AuthValidator.validateHandle("bad handle!").isValid)
+        assertTrue(AuthValidator.validateHandle("mota_play.26").isValid)
+
+        // Password strength & policy
+        assertFalse(AuthValidator.validatePassword("1234567").isValid)
+        assertFalse(AuthValidator.validatePassword("abcdefgh").isValid)
+        assertFalse(AuthValidator.validatePassword("12345678").isValid)
+        assertTrue(AuthValidator.validatePassword("NovaChat2026").isValid)
+        assertEquals(PasswordStrength.STRONG, AuthValidator.passwordStrength("NovaChat#2026"))
+
+        // Message length boundary
+        assertFalse(AuthValidator.validateMessageText("   ").isValid)
+        assertFalse(AuthValidator.validateMessageText("a".repeat(4001)).isValid)
+        assertTrue(AuthValidator.validateMessageText("Olá mundo").isValid)
+
+        // Deterministic 1:1 conversation ID
+        assertEquals(
+            AuthValidator.directConversationId("uid_b", "uid_a"),
+            AuthValidator.directConversationId("uid_a", "uid_b")
+        )
+    }
+
+    @Test
+    fun signUpRejectsWeakInputsAndDuplicateHandlesThenSucceedsAndSignsOutCleanly() = runTest {
+        val repo = FakeNovaRepository()
+        val vm = NovaChatViewModel(repo)
+
+        // Negative: weak password rejected before hitting backend
+        vm.updateSignupName("Daniel Mota")
+        vm.updateSignupHandle("motaplay")
+        vm.updateSignupEmail("daniel@example.com")
+        vm.updateSignupPassword("1234")
+        vm.updateSignupConfirmPassword("1234")
+        var succeeded = false
+        vm.submitSignup { succeeded = true }
+        advanceUntilIdle()
+        assertFalse(succeeded)
+        assertNotNull(vm.uiState.value.signupError)
+        assertFalse(vm.uiState.value.isAuthenticated)
+
+        // Negative: handle already taken by existing user ("ana_souza")
+        vm.updateSignupHandle("ana_souza")
+        vm.updateSignupPassword("NovaChat2026")
+        vm.updateSignupConfirmPassword("NovaChat2026")
+        vm.submitSignup { succeeded = true }
+        advanceUntilIdle()
+        assertFalse(succeeded)
+        assertTrue(vm.uiState.value.signupError.orEmpty().contains("em uso"))
+
+        // Positive: valid unique handle succeeds
+        vm.updateSignupHandle("motaplay")
+        vm.submitSignup { succeeded = true }
+        advanceUntilIdle()
+        assertTrue(succeeded)
+        assertTrue(vm.uiState.value.isAuthenticated)
+        assertEquals("motaplay", vm.uiState.value.userHandle)
+        assertEquals("", vm.uiState.value.signupPassword) // password cleared from RAM
+
+        // Sign out wipes session and preserves theme
+        vm.setThemeMode(NovaThemeMode.INK_DARK)
+        var signedOut = false
+        vm.signOut { signedOut = true }
+        assertTrue(signedOut)
+        assertFalse(vm.uiState.value.isAuthenticated)
+        assertNull(vm.uiState.value.currentUser)
         assertEquals(NovaThemeMode.INK_DARK, vm.uiState.value.themeMode)
-
-        vm.cycleThemeMode()
-        assertEquals(NovaThemeMode.WARM_CERAMIC, vm.uiState.value.themeMode)
-
-        vm.cycleThemeMode()
-        assertEquals(NovaThemeMode.LIGHTS_OUT, vm.uiState.value.themeMode)
     }
 
     @Test
-    fun signupHandleValidationBlocksShortHandlesAndSanitizesSymbols() = runTest {
-        val vm = NovaChatViewModel()
-        vm.updateSignupHandle("ab!@#")
-        assertEquals("ab", vm.uiState.value.signupHandle)
-        assertFalse(vm.uiState.value.isSignupHandleValid)
-        assertFalse(vm.advanceToOtpStep())
-        assertEquals(1, vm.uiState.value.signupStep)
+    fun loginRejectsWrongCredentialsAndAuthenticatesValidUser() = runTest {
+        val repo = FakeNovaRepository()
+        val vm = NovaChatViewModel(repo)
 
-        vm.updateSignupHandle("mota_dev")
-        assertTrue(vm.uiState.value.isSignupHandleValid)
-        assertTrue(vm.advanceToOtpStep())
-        assertEquals(2, vm.uiState.value.signupStep)
-    }
-
-    @Test
-    fun signupOtpRejectsIncompleteAndCompletesAfterAutofill() = runTest {
-        val vm = NovaChatViewModel()
-        vm.advanceToOtpStep()
-
-        // Negative: non-digit and out-of-bounds ignored
-        vm.updateOtpDigit(0, "a")
-        vm.updateOtpDigit(99, "5")
-        assertFalse(vm.uiState.value.isSignupOtpComplete)
-
-        var completed = false
-        vm.confirmSignupOtp { completed = true }
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaErrada99")
+        var loggedIn = false
+        vm.signIn { loggedIn = true }
         advanceUntilIdle()
-        assertFalse(completed)
+        assertFalse(loggedIn)
+        assertNotNull(vm.uiState.value.loginError)
 
-        // Positive: autofill & confirm
-        vm.autofillDemoOtp()
-        assertTrue(vm.uiState.value.isSignupOtpComplete)
-        vm.confirmSignupOtp { completed = true }
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn { loggedIn = true }
         advanceUntilIdle()
-        assertTrue(completed)
+        assertTrue(loggedIn)
+        assertTrue(vm.uiState.value.isAuthenticated)
+        assertEquals("ana_souza", vm.uiState.value.userHandle)
     }
 
     @Test
-    fun sendMessageIgnoresBlankInputAndAppendsTrimmedMessage() = runTest {
-        val vm = NovaChatViewModel()
-        val initialCount = vm.uiState.value.activeChat.messages.size
+    fun messagingReactionsDeleteGroupsAndStatusWorkEndToEnd() = runTest {
+        val repo = FakeNovaRepository()
+        val vm = NovaChatViewModel(repo)
 
-        // Negative: blank whitespace should not send
-        vm.updateComposerText("   ")
-        vm.sendMessage(simulateReply = false)
-        assertEquals(initialCount, vm.uiState.value.activeChat.messages.size)
+        // Sign up user 2
+        vm.updateSignupName("Daniel Mota")
+        vm.updateSignupHandle("motaplay")
+        vm.updateSignupEmail("mota@novachat.dev")
+        vm.updateSignupPassword("NovaChat2026")
+        vm.updateSignupConfirmPassword("NovaChat2026")
+        vm.submitSignup {}
+        advanceUntilIdle()
 
-        // Positive: valid message appended and composer cleared
-        vm.updateComposerText("  Teste NovaChat OLED  ")
-        vm.sendMessage(simulateReply = false)
-        val updatedMessages = vm.uiState.value.activeChat.messages
-        assertEquals(initialCount + 1, updatedMessages.size)
-        assertEquals("Teste NovaChat OLED", updatedMessages.last().text)
-        assertEquals("", vm.uiState.value.composerText)
+        // Find @ana_souza and start real 1:1 chat
+        var chatOpened = false
+        vm.findAndOpenChatByHandle("ana_souza") { chatOpened = true }
+        advanceUntilIdle()
+        assertTrue(chatOpened)
+        assertNotNull(vm.uiState.value.activeChat)
+
+        // Send message
+        vm.updateComposerText("Olá Ana, agora 100% real no Firebase!")
+        vm.sendMessage()
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.activeMessages.size)
+        val msgId = vm.uiState.value.activeMessages.first().id
+
+        // Toggle reaction on & off
+        vm.reactToMessage(msgId, "🔥")
+        advanceUntilIdle()
+        assertEquals("🔥", vm.uiState.value.activeMessages.first().reactions[vm.uiState.value.userUid])
+        vm.reactToMessage(msgId, "🔥")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.activeMessages.first().reactions.isEmpty())
+
+        // Delete own message
+        vm.deleteMessage(msgId)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.activeMessages.isEmpty())
+
+        // Create real group
+        var groupCreated = false
+        vm.createGroup("Equipe Android", "Sprint M3", setOf("uid_ana")) { groupCreated = true }
+        advanceUntilIdle()
+        assertTrue(groupCreated)
+
+        // Publish real status
+        vm.publishStatus("NovaChat 2.1 rodando no Firebase!", ArtKind.STUDIO)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.stories.size)
+    }
+}
+
+private class FakeNovaRepository : NovaRepository {
+    private val ana = UserProfile(
+        uid = "uid_ana",
+        displayName = "Ana Souza",
+        handle = "ana_souza",
+        email = "ana@novachat.dev",
+        bio = "Product Designer",
+        presence = UserPresence.ONLINE,
+        avatarStartHex = 0xFF4F5BFF,
+        avatarEndHex = 0xFF818CF8,
+        createdAt = 1_000L,
+        lastSeenAt = 1_000L
+    )
+
+    private val passwords = mutableMapOf("ana@novachat.dev" to "SenhaForte123")
+    private val usersFlow = MutableStateFlow(listOf(ana))
+    private val convsFlow = MutableStateFlow<List<ConversationRecord>>(emptyList())
+    private val msgsFlow = MutableStateFlow<Map<String, List<MessageRecord>>>(emptyMap())
+    private val statusesFlow = MutableStateFlow<List<StatusRecord>>(emptyList())
+    private val callsFlow = MutableStateFlow<List<CallHistoryRecord>>(emptyList())
+    private var session: AuthSession? = null
+
+    override fun currentSession(): AuthSession? = session
+
+    override suspend fun signIn(email: String, password: String): Result<UserProfile> {
+        val norm = AuthValidator.normalizeEmail(email)
+        if (passwords[norm] != password) return Result.failure(IllegalStateException("E-mail ou senha incorretos."))
+        val user = usersFlow.value.first { it.email == norm }
+        session = AuthSession(user.uid, user.email, true)
+        return Result.success(user)
     }
 
-    @Test
-    fun reactToMessageTogglesEmojiOnAndOff() = runTest {
-        val vm = NovaChatViewModel()
-        val targetId = "m2"
-
-        vm.reactToMessage(targetId, "🔥")
-        assertEquals("🔥", vm.uiState.value.activeChat.messages.first { it.id == targetId }.reaction)
-
-        vm.reactToMessage(targetId, "🔥")
-        assertNull(vm.uiState.value.activeChat.messages.first { it.id == targetId }.reaction)
+    override suspend fun signUp(displayName: String, handle: String, email: String, password: String): Result<UserProfile> {
+        val normEmail = AuthValidator.normalizeEmail(email)
+        val normHandle = AuthValidator.sanitizeHandle(handle)
+        if (usersFlow.value.any { it.handle == normHandle }) {
+            return Result.failure(IllegalStateException("Este @usuario já está em uso."))
+        }
+        if (passwords.containsKey(normEmail)) {
+            return Result.failure(IllegalStateException("Este e-mail já está cadastrado."))
+        }
+        val profile = UserProfile(
+            uid = "uid_${usersFlow.value.size + 1}",
+            displayName = displayName.trim(),
+            handle = normHandle,
+            email = normEmail,
+            bio = "Conectado no NovaChat",
+            presence = UserPresence.ONLINE,
+            avatarStartHex = 0xFF3B47E0,
+            avatarEndHex = 0xFF6366F1,
+            createdAt = 2_000L,
+            lastSeenAt = 2_000L
+        )
+        passwords[normEmail] = password
+        usersFlow.value = usersFlow.value + profile
+        session = AuthSession(profile.uid, profile.email, false)
+        return Result.success(profile)
     }
 
-    @Test
-    fun openChatClearsUnreadAndFallsBackSafelyOnUnknownId() = runTest {
-        val vm = NovaChatViewModel()
-        assertTrue(vm.uiState.value.chats.first { it.id == "familia" }.unreadCount > 0)
+    override suspend fun sendPasswordReset(email: String): Result<Unit> = Result.success(Unit)
+    override suspend fun resendEmailVerification(): Result<Unit> = Result.success(Unit)
+    override suspend fun reloadEmailVerified(): Result<Boolean> = Result.success(session?.isEmailVerified == true)
+    override fun signOut() { session = null }
 
-        vm.openChat("familia")
-        assertEquals("familia", vm.uiState.value.activeChatId)
-        assertEquals(0, vm.uiState.value.chats.first { it.id == "familia" }.unreadCount)
+    override fun observeCurrentUser(uid: String): Flow<UserProfile?> = usersFlow.map { l -> l.firstOrNull { it.uid == uid } }
+    override fun observeAllUsers(): Flow<List<UserProfile>> = usersFlow
+    override suspend fun findUserByHandle(handle: String): Result<UserProfile?> =
+        Result.success(usersFlow.value.firstOrNull { it.handle == handle })
 
-        // Boundary: unknown chat ID falls back to first chat
-        vm.openChat("inexistente_id")
-        assertEquals(vm.uiState.value.chats.first().id, vm.uiState.value.activeChatId)
+    override suspend fun updatePresence(uid: String, presence: UserPresence): Result<Unit> {
+        usersFlow.value = usersFlow.value.map { if (it.uid == uid) it.copy(presence = presence) else it }
+        return Result.success(Unit)
     }
 
-    @Test
-    fun groupMuteAndStoriesAndCallOverlayBehaveDeterministically() = runTest {
-        val vm = NovaChatViewModel()
+    override suspend fun updateProfile(uid: String, displayName: String, bio: String): Result<Unit> = Result.success(Unit)
 
-        assertFalse(vm.uiState.value.mutedChatIds.contains("familia"))
-        vm.toggleGroupMute("familia")
-        assertTrue(vm.uiState.value.mutedChatIds.contains("familia"))
-        vm.toggleGroupMute("familia")
-        assertFalse(vm.uiState.value.mutedChatIds.contains("familia"))
+    override fun observeConversations(uid: String): Flow<List<ConversationRecord>> =
+        convsFlow.map { list -> list.filter { uid in it.participantIds } }
 
-        val beforeStories = vm.uiState.value.stories.size
-        vm.publishQuickStory()
-        assertEquals(beforeStories + 1, vm.uiState.value.stories.size)
-        vm.openStory(0)
-        assertEquals(0, vm.uiState.value.activeStoryIndex)
-        assertTrue(vm.uiState.value.stories[0].seen)
-        vm.stepStory(-1) // boundary before 0 closes viewer
-        assertNull(vm.uiState.value.activeStoryIndex)
-
-        val chat = vm.uiState.value.activeChat
-        vm.startCall(chat.name, chat.avatar, CallMediaType.VIDEO)
-        assertNotNull(vm.uiState.value.activeCall)
-        vm.toggleCallMute()
-        assertTrue(vm.uiState.value.activeCall!!.muted)
-        vm.endCall()
-        assertNull(vm.uiState.value.activeCall)
-
-        assertEquals(UserPresence.ONLINE, vm.uiState.value.userPresence)
-        vm.cycleUserPresence()
-        assertEquals(UserPresence.FOCUSED, vm.uiState.value.userPresence)
+    override suspend fun getOrCreateDirectConversation(me: UserProfile, other: UserProfile): Result<String> {
+        val id = AuthValidator.directConversationId(me.uid, other.uid)
+        if (convsFlow.value.none { it.id == id }) {
+            convsFlow.value = convsFlow.value + ConversationRecord(
+                id = id, type = "DIRECT", title = "", description = "",
+                participantIds = listOf(me.uid, other.uid).sorted(),
+                adminIds = emptyList(),
+                participantNames = mapOf(me.uid to me.displayName, other.uid to other.displayName),
+                participantHandles = mapOf(me.uid to me.handle, other.uid to other.handle),
+                lastMessageText = "", lastMessageSenderId = me.uid, lastMessageAt = 3_000L, createdAt = 3_000L
+            )
+        }
+        return Result.success(id)
     }
+
+    override suspend fun createGroupConversation(me: UserProfile, title: String, description: String, members: List<UserProfile>): Result<String> {
+        val all = (listOf(me) + members).distinctBy { it.uid }
+        val id = "grp_${convsFlow.value.size + 1}"
+        convsFlow.value = convsFlow.value + ConversationRecord(
+            id = id, type = "GROUP", title = title, description = description,
+            participantIds = all.map { it.uid }, adminIds = listOf(me.uid),
+            participantNames = all.associate { it.uid to it.displayName },
+            participantHandles = all.associate { it.uid to it.handle },
+            lastMessageText = "Grupo criado", lastMessageSenderId = me.uid, lastMessageAt = 4_000L, createdAt = 4_000L
+        )
+        return Result.success(id)
+    }
+
+    override fun observeMessages(conversationId: String): Flow<List<MessageRecord>> =
+        msgsFlow.map { it[conversationId].orEmpty() }
+
+    override suspend fun sendMessage(conversationId: String, me: UserProfile, text: String, replyTo: ReplyReference?): Result<Unit> {
+        val cur = msgsFlow.value[conversationId].orEmpty()
+        val msg = MessageRecord(
+            id = "msg_${cur.size + 1}",
+            senderId = me.uid,
+            senderName = me.displayName,
+            text = text,
+            replyToId = replyTo?.messageId,
+            replyToSender = replyTo?.senderName,
+            replyToPreview = replyTo?.preview,
+            createdAt = 5_000L + cur.size
+        )
+        msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))
+        return Result.success(Unit)
+    }
+
+    override suspend fun toggleReaction(conversationId: String, messageId: String, uid: String, emoji: String): Result<Unit> {
+        val cur = msgsFlow.value[conversationId].orEmpty().map { m ->
+            if (m.id != messageId) m else {
+                val r = m.reactions.toMutableMap()
+                if (r[uid] == emoji) r.remove(uid) else r[uid] = emoji
+                m.copy(reactions = r)
+            }
+        }
+        msgsFlow.value = msgsFlow.value + (conversationId to cur)
+        return Result.success(Unit)
+    }
+
+    override suspend fun deleteMessage(conversationId: String, messageId: String): Result<Unit> {
+        val cur = msgsFlow.value[conversationId].orEmpty().filterNot { it.id == messageId }
+        msgsFlow.value = msgsFlow.value + (conversationId to cur)
+        return Result.success(Unit)
+    }
+
+    override fun observeStatuses(): Flow<List<StatusRecord>> = statusesFlow
+
+    override suspend fun publishStatus(me: UserProfile, caption: String, artKind: ArtKind): Result<Unit> {
+        statusesFlow.value = listOf(
+            StatusRecord("st_${statusesFlow.value.size + 1}", me.uid, me.displayName, me.handle, caption, artKind, 6_000L, 90_000_000L)
+        ) + statusesFlow.value
+        return Result.success(Unit)
+    }
+
+    override fun observeCalls(uid: String): Flow<List<CallHistoryRecord>> = callsFlow
+    override suspend fun createCall(me: UserProfile, calleeUid: String, calleeName: String, mediaType: CallMediaType): Result<String> = Result.success("call_1")
+    override suspend fun endCall(callId: String): Result<Unit> = Result.success(Unit)
 }

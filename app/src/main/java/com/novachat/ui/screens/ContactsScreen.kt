@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.novachat.model.CallMediaType
@@ -48,7 +49,7 @@ fun ContactsScreen(
     uiState: NovaUiState,
     onSearchChange: (String) -> Unit,
     onSelectFilter: (String) -> Unit,
-    onInviteNew: () -> Unit,
+    onOpenAddByHandle: () -> Unit,
     onChatContact: (ContactPerson) -> Unit,
     onCallContact: (ContactPerson, CallMediaType) -> Unit
 ) {
@@ -56,14 +57,13 @@ fun ContactsScreen(
     val filtered = uiState.contacts.filter { ct ->
         val matchesFilter = when (uiState.contactFilter) {
             "Online" -> ct.online
-            "Favoritos" -> ct.favorite
             else -> true
         }
         val q = uiState.contactSearch.trim().lowercase()
         val matchesQuery = q.isEmpty() || ct.name.lowercase().contains(q) || ct.role.lowercase().contains(q)
         matchesFilter && matchesQuery
     }
-    val grouped = filtered.groupBy { it.name.first().uppercaseChar() }.toSortedMap()
+    val grouped = filtered.groupBy { it.name.firstOrNull()?.uppercaseChar() ?: '#' }.toSortedMap()
 
     Column(
         modifier = Modifier
@@ -80,10 +80,10 @@ fun ContactsScreen(
         ) {
             Text("Contatos", style = MaterialTheme.typography.titleLarge, color = colors.text1)
             Surface(
-                modifier = Modifier.clip(CircleShape).clickable { onInviteNew() },
+                modifier = Modifier.clip(CircleShape).clickable { onOpenAddByHandle() },
                 color = colors.accent
             ) {
-                Text("+ Novo", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp))
+                Text("+ @usuario", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp))
             }
         }
 
@@ -105,7 +105,7 @@ fun ContactsScreen(
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.text3, modifier = Modifier.size(18.dp))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (uiState.contactSearch.isEmpty()) {
-                            Text("Filtrar contatos...", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                            Text("Filtrar por nome ou @usuario...", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                         }
                         BasicTextField(
                             value = uiState.contactSearch,
@@ -120,7 +120,7 @@ fun ContactsScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Todos", "Online", "Favoritos").forEach { f ->
+                listOf("Todos", "Online").forEach { f ->
                     val selected = uiState.contactFilter == f
                     Surface(
                         modifier = Modifier.clip(CircleShape).clickable { onSelectFilter(f) },
@@ -140,67 +140,92 @@ fun ContactsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            grouped.forEach { (letter, list) ->
-                item(key = "header_$letter") {
-                    Text(
-                        text = letter.toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accentText,
-                        modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 2.dp)
-                    )
-                }
-                items(list, key = { it.id }) { ct ->
+            if (filtered.isEmpty()) {
+                item(key = "empty_contacts") {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            AvatarBadge(
-                                avatar = ct.avatar,
-                                size = 44.dp,
-                                cornerRadius = 15.dp,
-                                showOnlineDot = ct.online,
-                                onlineDotBorderColor = colors.surface1
+                            Text("Nenhum outro usuário encontrado", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Assim que outra pessoa criar conta no NovaChat, ela aparecerá aqui automaticamente (ou busque pelo botão + @usuario).",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.text3,
+                                textAlign = TextAlign.Center
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ct.name, style = MaterialTheme.typography.titleMedium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    text = "${ct.statusText} · ${ct.role}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (ct.online) colors.online else colors.text3,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                        }
+                    }
+                }
+            } else {
+                grouped.forEach { (letter, list) ->
+                    item(key = "header_$letter") {
+                        Text(
+                            text = letter.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.accentText,
+                            modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(list, key = { it.id }) { ct ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = colors.surface1,
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AvatarBadge(
+                                    avatar = ct.avatar,
+                                    size = 44.dp,
+                                    cornerRadius = 15.dp,
+                                    showOnlineDot = ct.online,
+                                    onlineDotBorderColor = colors.surface1
                                 )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Surface(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(13.dp))
-                                        .clickable { onChatContact(ct) },
-                                    color = colors.accentSoft
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Mensagem", tint = colors.accentText, modifier = Modifier.size(19.dp))
-                                    }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ct.name, style = MaterialTheme.typography.titleMedium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${ct.statusText} · ${ct.role}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (ct.online) colors.online else colors.text3,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Surface(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(13.dp))
-                                        .clickable { onCallContact(ct, CallMediaType.VOICE) },
-                                    color = colors.surface2
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.Call, contentDescription = "Ligar", tint = colors.text2, modifier = Modifier.size(19.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .clickable { onChatContact(ct) },
+                                        color = colors.accentSoft
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Mensagem", tint = colors.accentText, modifier = Modifier.size(19.dp))
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .clickable { onCallContact(ct, CallMediaType.VOICE) },
+                                        color = colors.surface2
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.Call, contentDescription = "Ligar", tint = colors.text2, modifier = Modifier.size(19.dp))
+                                        }
                                     }
                                 }
                             }

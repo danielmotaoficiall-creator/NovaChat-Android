@@ -37,10 +37,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.novachat.data.NovaSeedRepository
 import com.novachat.model.StoryItem
 import com.novachat.state.NovaUiState
 import com.novachat.ui.components.AvatarBadge
@@ -51,7 +51,7 @@ import com.novachat.ui.theme.NovaTheme
 fun StatusScreen(
     uiState: NovaUiState,
     onBack: () -> Unit,
-    onPublishQuickStory: () -> Unit,
+    onOpenPublishDialog: () -> Unit,
     onOpenStory: (Int) -> Unit
 ) {
     val colors = NovaTheme.colors
@@ -84,13 +84,13 @@ fun StatusScreen(
                 }
                 Column {
                     Text("Status & Momentos", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                    Text("${fresh.size} novos · desaparecem em 24h", style = MaterialTheme.typography.labelSmall, color = colors.text3)
+                    Text("${fresh.size} novos · expiram em 24h", style = MaterialTheme.typography.labelSmall, color = colors.text3)
                 }
             }
             Surface(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable { onPublishQuickStory() },
+                    .clickable { onOpenPublishDialog() },
                 color = colors.accent
             ) {
                 Text("+ Publicar", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
@@ -108,7 +108,7 @@ fun StatusScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(22.dp))
-                        .clickable { onPublishQuickStory() },
+                        .clickable { onOpenPublishDialog() },
                     color = colors.surface1,
                     border = BorderStroke(1.dp, colors.border)
                 ) {
@@ -118,7 +118,7 @@ fun StatusScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box {
-                            AvatarBadge(avatar = NovaSeedRepository.avatarMota, size = 48.dp, cornerRadius = 16.dp)
+                            AvatarBadge(avatar = uiState.userAvatar, size = 48.dp, cornerRadius = 16.dp)
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -133,9 +133,34 @@ fun StatusScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Compartilhar um momento", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                            Text("Foto, texto ou nota rápida com seus contatos", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                            Text("Escreva uma atualização em tempo real (24h)", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.text3)
+                    }
+                }
+            }
+
+            if (uiState.stories.isEmpty()) {
+                item(key = "empty_stories") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = colors.surface1,
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("Nenhum momento publicado ainda", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Toque em \"+ Publicar\" para compartilhar o primeiro momento com todos os usuários conectados.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.text3,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }

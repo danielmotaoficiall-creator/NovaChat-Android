@@ -38,15 +38,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,14 +64,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.novachat.model.ArtKind
 import com.novachat.model.CallMediaType
 import com.novachat.model.ChatCategory
 import com.novachat.model.ChatMessage
-import com.novachat.model.MessageType
 import com.novachat.state.NovaUiState
 import com.novachat.ui.components.AvatarBadge
-import com.novachat.ui.components.EditorialArtCanvas
 import com.novachat.ui.theme.NovaMotion
 import com.novachat.ui.theme.NovaTheme
 
@@ -86,22 +81,36 @@ fun ChatDetailScreen(
     onStartCall: (CallMediaType) -> Unit,
     onComposerChange: (String) -> Unit,
     onSendMessage: () -> Unit,
-    onRecordHint: () -> Unit,
     onToggleMessageActions: (String) -> Unit,
     onReactMessage: (String, String) -> Unit,
+    onDeleteMessage: (String) -> Unit,
     onStartReply: (ChatMessage) -> Unit,
-    onCancelReply: () -> Unit,
-    onToggleAudio: (String) -> Unit,
-    onOpenPhotoLightbox: (String, String, ArtKind) -> Unit
+    onCancelReply: () -> Unit
 ) {
     val colors = NovaTheme.colors
     val reduced = NovaTheme.reducedMotion
     val chat = uiState.activeChat
-    val isGroup = chat.category == ChatCategory.GROUP && uiState.groups.containsKey(chat.id)
+
+    if (chat == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.canvas)
+                .statusBarsPadding()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Carregando conversa...", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+        }
+        return
+    }
+
+    val isGroup = chat.category == ChatCategory.GROUP
     val hasText = uiState.composerText.isNotBlank()
     val listState = rememberLazyListState()
 
-    LaunchedEffect(chat.messages.size, uiState.typingIndicatorActive) {
+    LaunchedEffect(chat.messages.size) {
         if (chat.messages.isNotEmpty()) {
             listState.animateScrollToItem(chat.messages.size)
         }
@@ -158,17 +167,12 @@ fun ChatDetailScreen(
                             Text(chat.name, style = MaterialTheme.typography.titleMedium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 text = when {
-                                    uiState.typingIndicatorActive -> "digitando..."
                                     chat.membersLabel != null -> chat.membersLabel
                                     chat.online -> "online agora"
-                                    else -> "visto há pouco"
+                                    else -> "tempo real"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = when {
-                                    uiState.typingIndicatorActive -> colors.accentText
-                                    chat.online -> colors.online
-                                    else -> colors.text3
-                                }
+                                color = if (chat.online) colors.online else colors.text3
                             )
                         }
                     }
@@ -191,14 +195,14 @@ fun ChatDetailScreen(
                         modifier = Modifier.size(38.dp).clip(CircleShape).clickable { onOpenMedia() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Mídia compartilhada", tint = colors.text2, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Mídia", tint = colors.text2, modifier = Modifier.size(19.dp))
                     }
                 }
             }
         }
         HorizontalDivider(color = colors.border)
 
-        // Architectural Dot-Grid Canvas + Grouped Messages
+        // Messages Canvas
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val step = 18.dp.toPx()
@@ -219,293 +223,224 @@ fun ChatDetailScreen(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                item(key = "date_pill") {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.surface1,
-                            border = BorderStroke(1.dp, colors.border)
+                if (chat.messages.isEmpty()) {
+                    item(key = "empty_msgs") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 48.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "Hoje",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.text3,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.surface1,
+                                border = BorderStroke(1.dp, colors.border)
+                            ) {
+                                Text(
+                                    text = "Envie a primeira mensagem segura para ${chat.name}.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.text2,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                )
+                            }
                         }
                     }
-                }
-
-                itemsIndexed(chat.messages, key = { _, m -> m.id }) { idx, msg ->
-                    val prev = chat.messages.getOrNull(idx - 1)
-                    val samePrev = prev != null && prev.fromMe == msg.fromMe && prev.senderName == msg.senderName
-                    val shape = if (msg.fromMe) {
-                        RoundedCornerShape(
-                            topStart = 20.dp,
-                            topEnd = if (samePrev) 6.dp else 20.dp,
-                            bottomEnd = 6.dp,
-                            bottomStart = 20.dp
-                        )
-                    } else {
-                        RoundedCornerShape(
-                            topStart = if (samePrev) 6.dp else 20.dp,
-                            topEnd = 20.dp,
-                            bottomEnd = 20.dp,
-                            bottomStart = 6.dp
-                        )
-                    }
-
-                    val showActions = uiState.activeReactionMessageId == msg.id
-                    val isPlaying = uiState.playingAudioMessageId == msg.id
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = if (samePrev) 1.dp else 7.dp),
-                        horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start
-                    ) {
-                        if (showActions) {
+                } else {
+                    item(key = "e2e_badge") {
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                             Surface(
                                 shape = CircleShape,
                                 color = colors.surface1,
-                                border = BorderStroke(1.dp, colors.borderStrong),
-                                shadowElevation = 6.dp,
-                                modifier = Modifier.padding(bottom = 4.dp)
+                                border = BorderStroke(1.dp, colors.border)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    listOf("❤️", "🔥", "😂", "👍").forEach { emoji ->
-                                        Text(
-                                            text = emoji,
-                                            fontSize = 16.sp,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable { onReactMessage(msg.id, emoji) }
-                                                .padding(4.dp)
-                                        )
-                                    }
-                                    Box(Modifier.width(1.dp).height(16.dp).background(colors.borderStrong))
-                                    Text(
-                                        text = "Responder",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.accentText,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable { onStartReply(msg) }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                Text(
+                                    text = "Sincronizado via Firestore com controle de acesso",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.text3,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
                             }
                         }
+                    }
 
-                        Box {
-                            Box(
-                                modifier = Modifier
-                                    .widthIn(max = 290.dp)
-                                    .clip(shape)
-                                    .then(
-                                        if (msg.fromMe) {
-                                            Modifier.background(
-                                                Brush.linearGradient(listOf(colors.sentBubbleStart, colors.sentBubbleEnd))
-                                            )
-                                        } else {
-                                            Modifier
-                                                .background(colors.recvBubble)
-                                                .border(1.dp, colors.border, shape)
-                                        }
-                                    )
-                                    .clickable { onToggleMessageActions(msg.id) }
-                            ) {
-                                Column {
-                                    if (msg.senderName != null && !samePrev) {
-                                        Text(
-                                            text = msg.senderName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.accentText,
-                                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp)
-                                        )
-                                    }
+                    itemsIndexed(chat.messages, key = { _, m -> m.id }) { idx, msg ->
+                        val prev = chat.messages.getOrNull(idx - 1)
+                        val samePrev = prev != null && prev.fromMe == msg.fromMe && prev.senderName == msg.senderName
+                        val shape = if (msg.fromMe) {
+                            RoundedCornerShape(
+                                topStart = 20.dp,
+                                topEnd = if (samePrev) 6.dp else 20.dp,
+                                bottomEnd = 6.dp,
+                                bottomStart = 20.dp
+                            )
+                        } else {
+                            RoundedCornerShape(
+                                topStart = if (samePrev) 6.dp else 20.dp,
+                                topEnd = 20.dp,
+                                bottomEnd = 20.dp,
+                                bottomStart = 6.dp
+                            )
+                        }
 
-                                    msg.replyTo?.let { ref ->
-                                        Row(
-                                            modifier = Modifier
-                                                .padding(start = 10.dp, end = 10.dp, top = 8.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(Color.Black.copy(alpha = 0.18f))
-                                                .padding(8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Box(
-                                                Modifier
-                                                    .width(3.dp)
-                                                    .height(28.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (msg.fromMe) Color.White else colors.accent)
-                                            )
-                                            Column {
-                                                Text(ref.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = if (msg.fromMe) Color.White else colors.text1)
-                                                Text(ref.preview, style = MaterialTheme.typography.labelSmall, color = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                    }
+                        val showActions = uiState.activeReactionMessageId == msg.id
 
-                                    when (msg.type) {
-                                        MessageType.AUDIO -> {
-                                            Row(
-                                                modifier = Modifier
-                                                    .widthIn(min = 216.dp)
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                Surface(
-                                                    modifier = Modifier
-                                                        .size(38.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable { onToggleAudio(msg.id) },
-                                                    color = colors.accent
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                            contentDescription = if (isPlaying) "Pausar áudio" else "Reproduzir áudio",
-                                                            tint = Color.White,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                    val bars = listOf(0.4f, 0.75f, 0.55f, 0.95f, 0.65f, 0.35f, 0.85f, 1f, 0.6f, 0.45f, 0.8f, 0.5f, 0.7f, 0.9f)
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth().height(20.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                                        verticalAlignment = Alignment.Bottom
-                                                    ) {
-                                                        bars.forEachIndexed { bIdx, frac ->
-                                                            val activeBar = isPlaying && (bIdx.toFloat() / bars.size) <= uiState.audioProgress
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .height((20 * frac).dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(if (activeBar) colors.accentText else colors.text3.copy(alpha = 0.45f))
-                                                            )
-                                                        }
-                                                    }
-                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                        val sec = (uiState.audioProgress * 18).toInt()
-                                                        Text(
-                                                            text = if (isPlaying) "0:${sec.toString().padStart(2, '0')}" else (msg.audioDuration ?: "0:18"),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = colors.text3
-                                                        )
-                                                        Text(msg.time, style = MaterialTheme.typography.labelSmall, color = colors.text3)
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        MessageType.PHOTO -> {
-                                            val art = msg.photoArt ?: ArtKind.MOUNTAIN
-                                            Column(
-                                                modifier = Modifier
-                                                    .padding(6.dp)
-                                                    .clickable { onOpenPhotoLightbox(msg.text.ifBlank { "Foto" }, "Hoje · ${msg.time}", art) }
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(220.dp)
-                                                        .height(140.dp)
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                ) {
-                                                    EditorialArtCanvas(kind = art, modifier = Modifier.fillMaxSize())
-                                                }
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.Bottom
-                                                ) {
-                                                    Text(msg.text, style = MaterialTheme.typography.bodyMedium, color = if (msg.fromMe) Color.White else colors.text1, modifier = Modifier.weight(1f))
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text(msg.time, style = MaterialTheme.typography.labelSmall, color = colors.text3)
-                                                }
-                                            }
-                                        }
-
-                                        MessageType.TEXT -> {
-                                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                                                Text(
-                                                    text = msg.text,
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    color = if (msg.fromMe) Color.White else colors.text1
-                                                )
-                                                Spacer(Modifier.height(3.dp))
-                                                Row(
-                                                    modifier = Modifier.align(Alignment.End),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Text(
-                                                        text = msg.time,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.text3
-                                                    )
-                                                    if (msg.fromMe) {
-                                                        Icon(
-                                                            Icons.Rounded.DoneAll,
-                                                            contentDescription = if (msg.isRead) "Lida" else "Enviada",
-                                                            tint = if (msg.isRead) colors.online else Color.White.copy(alpha = 0.7f),
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (msg.reaction != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = if (samePrev) 1.dp else 7.dp),
+                            horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start
+                        ) {
+                            if (showActions) {
                                 Surface(
                                     shape = CircleShape,
                                     color = colors.surface1,
                                     border = BorderStroke(1.dp, colors.borderStrong),
-                                    modifier = Modifier
-                                        .align(if (msg.fromMe) Alignment.BottomStart else Alignment.BottomEnd)
-                                        .padding(top = 4.dp)
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.padding(bottom = 4.dp)
                                 ) {
-                                    Text(msg.reaction, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        listOf("❤️", "🔥", "😂", "👍").forEach { emoji ->
+                                            Text(
+                                                text = emoji,
+                                                fontSize = 16.sp,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable { onReactMessage(msg.id, emoji) }
+                                                    .padding(4.dp)
+                                            )
+                                        }
+                                        Box(Modifier.width(1.dp).height(16.dp).background(colors.borderStrong))
+                                        Text(
+                                            text = "Responder",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.accentText,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { onStartReply(msg) }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                        if (msg.fromMe) {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Apagar mensagem",
+                                                tint = colors.coral,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable { onDeleteMessage(msg.id) }
+                                                    .padding(2.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    }
-                }
 
-                if (uiState.typingIndicatorActive) {
-                    item(key = "typing_bubble") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.recvBubble,
-                            border = BorderStroke(1.dp, colors.border),
-                            modifier = Modifier.padding(top = 6.dp)
-                        ) {
-                            Text(
-                                text = "digitando...",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.accentText,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = 290.dp)
+                                        .clip(shape)
+                                        .then(
+                                            if (msg.fromMe) {
+                                                Modifier.background(
+                                                    Brush.linearGradient(listOf(colors.sentBubbleStart, colors.sentBubbleEnd))
+                                                )
+                                            } else {
+                                                Modifier
+                                                    .background(colors.recvBubble)
+                                                    .border(1.dp, colors.border, shape)
+                                            }
+                                        )
+                                        .clickable { onToggleMessageActions(msg.id) }
+                                ) {
+                                    Column {
+                                        if (msg.senderName != null && !samePrev) {
+                                            Text(
+                                                text = msg.senderName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.accentText,
+                                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp)
+                                            )
+                                        }
+
+                                        msg.replyTo?.let { ref ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .padding(start = 10.dp, end = 10.dp, top = 8.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color.Black.copy(alpha = 0.18f))
+                                                    .padding(8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Box(
+                                                    Modifier
+                                                        .width(3.dp)
+                                                        .height(28.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (msg.fromMe) Color.White else colors.accent)
+                                                )
+                                                Column {
+                                                    Text(ref.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = if (msg.fromMe) Color.White else colors.text1)
+                                                    Text(ref.preview, style = MaterialTheme.typography.labelSmall, color = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+
+                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                                            Text(
+                                                text = msg.text,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = if (msg.fromMe) Color.White else colors.text1
+                                            )
+                                            Spacer(Modifier.height(3.dp))
+                                            Row(
+                                                modifier = Modifier.align(Alignment.End),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = msg.time,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.text3
+                                                )
+                                                if (msg.fromMe) {
+                                                    Icon(
+                                                        Icons.Rounded.DoneAll,
+                                                        contentDescription = "Enviada",
+                                                        tint = colors.online,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (msg.reaction != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colors.surface1,
+                                        border = BorderStroke(1.dp, colors.borderStrong),
+                                        modifier = Modifier
+                                            .align(if (msg.fromMe) Alignment.BottomStart else Alignment.BottomEnd)
+                                            .padding(top = 4.dp)
+                                    ) {
+                                        Text(msg.reaction, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Reply Preview Banner
+        // Reply Banner
         uiState.replyingTo?.let { ref ->
             Surface(
                 modifier = Modifier
@@ -531,15 +466,13 @@ fun ChatDetailScreen(
                         Icons.Rounded.Close,
                         contentDescription = "Cancelar resposta",
                         tint = colors.text3,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clickable { onCancelReply() }
+                        modifier = Modifier.size(20.dp).clickable { onCancelReply() }
                     )
                 }
             }
         }
 
-        // Floating Pill Composer with Mic -> Send Morph (Zero layout jump)
+        // Floating Pill Composer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -555,37 +488,25 @@ fun ChatDetailScreen(
                 color = colors.surface1,
                 border = BorderStroke(1.dp, colors.borderStrong)
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Icon(
-                        Icons.Rounded.Add,
-                        contentDescription = "Anexar mídia",
-                        tint = colors.text3,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .clickable { onOpenMedia() }
-                    )
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (uiState.composerText.isEmpty()) {
-                            Text("Mensagem...", style = MaterialTheme.typography.bodyLarge, color = colors.text3)
-                        }
-                        BasicTextField(
-                            value = uiState.composerText,
-                            onValueChange = onComposerChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text1),
-                            cursorBrush = SolidColor(colors.accent),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { onSendMessage() }),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    if (uiState.composerText.isEmpty()) {
+                        Text("Mensagem...", style = MaterialTheme.typography.bodyLarge, color = colors.text3)
                     }
+                    BasicTextField(
+                        value = uiState.composerText,
+                        onValueChange = onComposerChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text1),
+                        cursorBrush = SolidColor(colors.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onSendMessage() }),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -593,24 +514,28 @@ fun ChatDetailScreen(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(CircleShape)
-                    .clickable { if (hasText) onSendMessage() else onRecordHint() },
-                color = colors.accent
+                    .clickable(enabled = hasText && !uiState.sendingMessage) { onSendMessage() },
+                color = if (hasText) colors.accent else colors.surface2
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     AnimatedContent(
-                        targetState = hasText,
+                        targetState = uiState.sendingMessage,
                         transitionSpec = {
-                            (fadeIn(NovaMotion.fastTween(reduced)) + scaleIn(NovaMotion.fastTween(reduced), initialScale = 0.8f))
-                                .togetherWith(fadeOut(NovaMotion.fastTween(reduced)) + scaleOut(NovaMotion.fastTween(reduced), targetScale = 0.8f))
+                            (fadeIn(NovaMotion.fastTween(reduced)) + scaleIn(NovaMotion.fastTween(reduced), initialScale = 0.85f))
+                                .togetherWith(fadeOut(NovaMotion.fastTween(reduced)) + scaleOut(NovaMotion.fastTween(reduced), targetScale = 0.85f))
                         },
-                        label = "micSendMorph"
-                    ) { showSend ->
-                        Icon(
-                            imageVector = if (showSend) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.Mic,
-                            contentDescription = if (showSend) "Enviar mensagem" else "Gravar áudio",
-                            tint = Color.White,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        label = "sendState"
+                    ) { loading ->
+                        if (loading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Enviar mensagem",
+                                tint = if (hasText) Color.White else colors.text3,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

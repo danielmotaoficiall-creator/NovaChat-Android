@@ -1,0 +1,598 @@
+package com.novachat.data
+
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.FirebaseAuthWeakPasswordException
+import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.firestoreSettings
+import com.google.firebase.firestore.persistentCacheSettings
+import com.novachat.model.ArtKind
+import com.novachat.model.CallMediaType
+import com.novachat.model.ReplyReference
+import com.novachat.model.UserPresence
+import com.novachat.security.AuthValidator
+import java.util.UUID
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+
+class FirebaseNovaRepository(
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
+) : NovaRepository {
+
+    init {
+        runCatching {
+            db.firestoreSettings = firestoreSettings {
+                setLocalCacheSettings(persistentCacheSettings {})
+            }
+        }
+    }
+
+    override fun currentSession(): AuthSession? {
+        val user = auth.currentUser ?: return null
+        return AuthSession(
+            uid = user.uid,
+            email = user.email.orEmpty(),
+            isEmailVerified = user.isEmailVerified
+        )
+    }
+
+    override suspend fun signIn(email: String, password: String): Result<UserProfile> = runCatching {
+        val normalized = AuthValidator.normalizeEmail(email)
+        val result = auth.signInWithEmailAndPassword(normalized, password).await()
+        val firebaseUser = result.user ?: error("Falha ao autenticar usuário.")
+        val now = System.currentTimeMillis()
+        val userRef = db.collection("users").document(firebaseUser.uid)
+        val doc = userRef.get().await()
+        if (doc.exists()) {
+            runCatching {
+                userRef.update(mapOf("presence" to UserPresence.ONLINE.name, "lastSeenAt" to now)).await()
+            }
+            doc.toUserProfile() ?: error("Perfil corrompido.")
+        } else {
+            // Fallback profile creation if Auth account existed without Firestore profile
+            val fallbackName = firebaseUser.displayName?.takeIf { it.length >= 2 } ?: normalized.substringBefore("@").take(24)
+            val fallbackHandle = AuthValidator.sanitizeHandle(normalized.substringBefore("@") + "_" + firebaseUser.uid.take(4))
+            val avatar = AuthValidator.avatarFor(fallbackName, firebaseUser.uid)
+            val profile = UserProfile(
+                uid = firebaseUser.uid,
+                displayName = fallbackName,
+                handle = fallbackHandle,
+                email = normalized,
+                bio = "Disponível no NovaChat",
+                presence = UserPresence.ONLINE,
+                avatarStartHex = avatar.startColorHex,
+                avatarEndHex = avatar.endColorHex,
+                createdAt = now,
+                lastSeenAt = now
+            )
+            reserveHandleAndCreateProfile(profile)
+            profile
+        }
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun signUp(
+        displayName: String,
+        handle: String,
+        email: String,
+        password: String
+    ): Result<UserProfile> = runCatching {
+        val cleanName = displayName.trim()
+        val cleanHandle = AuthValidator.sanitizeHandle(handle)
+        val cleanEmail = AuthValidator.normalizeEmail(email)
+
+        val authResult = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+        val firebaseUser = authResult.user ?: error("Falha ao criar credencial.")
+
+        val now = System.currentTimeMillis()
+        val avatar = AuthValidator.avatarFor(cleanName, firebaseUser.uid)
+        val profile = UserProfile(
+            uid = firebaseUser.uid,
+            displayName = cleanName,
+            handle = cleanHandle,
+            email = cleanEmail,
+            bio = "Conectado no NovaChat",
+            presence = UserPresence.ONLINE,
+            avatarStartHex = avatar.startColorHex,
+            avatarEndHex = avatar.endColorHex,
+            createdAt = now,
+            lastSeenAt = now
+        )
+
+        try {
+            reserveHandleAndCreateProfile(profile)
+            runCatching {
+                firebaseUser.updateProfile(
+                    UserProfileChangeRequest.Builder().setDisplayName(cleanName).build()
+                ).await()
+            }
+            runCatching { firebaseUser.sendEmailVerification().await() }
+            profile
+        } catch (ex: Exception) {
+            // Roll back Auth user so failed handle reservation leaves zero orphaned accounts
+            runCatching { firebaseUser.delete().await() }
+            throw ex
+        }
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    private suspend fun reserveHandleAndCreateProfile(profile: UserProfile) {
+        val handleRef = db.collection("usernames").document(profile.handle)
+        val userRef = db.collection("users").document(profile.uid)
+
+        db.runTransaction { tx ->
+            val existingHandle = tx.get(handleRef)
+            if (existingHandle.exists()) {
+                throw IllegalStateException("HANDLE_TAKEN")
+            }
+            tx.set(
+                handleRef,
+                mapOf(
+                    "uid" to profile.uid,
+                    "createdAt" to profile.createdAt
+                )
+            )
+            tx.set(
+                userRef,
+                mapOf(
+                    "uid" to profile.uid,
+                    "displayName" to profile.displayName,
+                    "handle" to profile.handle,
+                    "email" to profile.email,
+                    "bio" to profile.bio,
+                    "presence" to profile.presence.name,
+                    "avatarStartHex" to profile.avatarStartHex,
+                    "avatarEndHex" to profile.avatarEndHex,
+                    "createdAt" to profile.createdAt,
+                    "lastSeenAt" to profile.lastSeenAt
+                )
+            )
+        }.await()
+    }
+
+    override suspend fun sendPasswordReset(email: String): Result<Unit> = runCatching {
+        auth.sendPasswordResetEmail(AuthValidator.normalizeEmail(email)).await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun resendEmailVerification(): Result<Unit> = runCatching {
+        val user = auth.currentUser ?: error("Sessão não encontrada.")
+        user.sendEmailVerification().await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun reloadEmailVerified(): Result<Boolean> = runCatching {
+        val user = auth.currentUser ?: return@runCatching false
+        user.reload().await()
+        user.isEmailVerified
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override fun signOut() {
+        val uid = auth.currentUser?.uid
+        if (uid != null) {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "presence" to UserPresence.INVISIBLE.name,
+                    "lastSeenAt" to System.currentTimeMillis()
+                )
+            )
+        }
+        auth.signOut()
+    }
+
+    override fun observeCurrentUser(uid: String): Flow<UserProfile?> = callbackFlow {
+        val reg = db.collection("users").document(uid).addSnapshotListener { snap, _ ->
+            trySend(snap?.toUserProfile())
+        }
+        awaitClose { reg.remove() }
+    }
+
+    override fun observeAllUsers(): Flow<List<UserProfile>> = callbackFlow {
+        val reg = db.collection("users").limit(100).addSnapshotListener { snap, _ ->
+            val users = snap?.documents?.mapNotNull { it.toUserProfile() }
+                ?.sortedBy { it.displayName.lowercase() }
+                .orEmpty()
+            trySend(users)
+        }
+        awaitClose { reg.remove() }
+    }
+
+    override suspend fun findUserByHandle(handle: String): Result<UserProfile?> = runCatching {
+        val clean = AuthValidator.sanitizeHandle(handle)
+        if (clean.length < 3) return@runCatching null
+        val handleSnap = db.collection("usernames").document(clean).get().await()
+        val uid = handleSnap.getString("uid") ?: return@runCatching null
+        db.collection("users").document(uid).get().await().toUserProfile()
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun updatePresence(uid: String, presence: UserPresence): Result<Unit> = runCatching {
+        db.collection("users").document(uid).update(
+            mapOf("presence" to presence.name, "lastSeenAt" to System.currentTimeMillis())
+        ).await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun updateProfile(uid: String, displayName: String, bio: String): Result<Unit> = runCatching {
+        db.collection("users").document(uid).update(
+            mapOf(
+                "displayName" to displayName.trim(),
+                "bio" to bio.trim(),
+                "lastSeenAt" to System.currentTimeMillis()
+            )
+        ).await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override fun observeConversations(uid: String): Flow<List<ConversationRecord>> = callbackFlow {
+        val reg = db.collection("conversations")
+            .whereArrayContains("participantIds", uid)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.mapNotNull { it.toConversationRecord() }
+                    ?.sortedByDescending { it.lastMessageAt }
+                    .orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    override suspend fun getOrCreateDirectConversation(
+        me: UserProfile,
+        other: UserProfile
+    ): Result<String> = runCatching {
+        val convId = AuthValidator.directConversationId(me.uid, other.uid)
+        val ref = db.collection("conversations").document(convId)
+        val existing = ref.get().await()
+        if (!existing.exists()) {
+            val now = System.currentTimeMillis()
+            val payload = mapOf(
+                "id" to convId,
+                "type" to "DIRECT",
+                "title" to "",
+                "description" to "",
+                "participantIds" to listOf(me.uid, other.uid).sorted(),
+                "adminIds" to emptyList<String>(),
+                "participantNames" to mapOf(me.uid to me.displayName, other.uid to other.displayName),
+                "participantHandles" to mapOf(me.uid to me.handle, other.uid to other.handle),
+                "lastMessageText" to "Conversa iniciada",
+                "lastMessageSenderId" to me.uid,
+                "lastMessageAt" to now,
+                "createdAt" to now
+            )
+            ref.set(payload).await()
+        }
+        convId
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun createGroupConversation(
+        me: UserProfile,
+        title: String,
+        description: String,
+        members: List<UserProfile>
+    ): Result<String> = runCatching {
+        val allMembers = (listOf(me) + members).distinctBy { it.uid }
+        if (allMembers.size < 2) error("Selecione pelo menos 1 contato para criar o grupo.")
+        val convId = "grp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val now = System.currentTimeMillis()
+        val payload = mapOf(
+            "id" to convId,
+            "type" to "GROUP",
+            "title" to title.trim(),
+            "description" to description.trim(),
+            "participantIds" to allMembers.map { it.uid },
+            "adminIds" to listOf(me.uid),
+            "participantNames" to allMembers.associate { it.uid to it.displayName },
+            "participantHandles" to allMembers.associate { it.uid to it.handle },
+            "lastMessageText" to "${me.displayName} criou o grupo",
+            "lastMessageSenderId" to me.uid,
+            "lastMessageAt" to now,
+            "createdAt" to now
+        )
+        db.collection("conversations").document(convId).set(payload).await()
+        convId
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override fun observeMessages(conversationId: String): Flow<List<MessageRecord>> = callbackFlow {
+        val reg = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limitToLast(150)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.mapNotNull { it.toMessageRecord() }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    override suspend fun sendMessage(
+        conversationId: String,
+        me: UserProfile,
+        text: String,
+        replyTo: ReplyReference?
+    ): Result<Unit> = runCatching {
+        val cleanText = text.trim()
+        val now = System.currentTimeMillis()
+        val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val convRef = db.collection("conversations").document(conversationId)
+        val msgRef = convRef.collection("messages").document(msgId)
+
+        val msgData = mutableMapOf<String, Any>(
+            "id" to msgId,
+            "senderId" to me.uid,
+            "senderName" to me.displayName,
+            "text" to cleanText,
+            "reactions" to emptyMap<String, String>(),
+            "createdAt" to now
+        )
+        if (replyTo != null) {
+            msgData["replyToId"] = replyTo.messageId
+            msgData["replyToSender"] = replyTo.senderName
+            msgData["replyToPreview"] = replyTo.preview.take(180)
+        }
+
+        val batch = db.batch()
+        batch.set(msgRef, msgData)
+        batch.update(
+            convRef,
+            mapOf(
+                "lastMessageText" to cleanText.take(480),
+                "lastMessageSenderId" to me.uid,
+                "lastMessageAt" to now
+            )
+        )
+        batch.commit().await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun toggleReaction(
+        conversationId: String,
+        messageId: String,
+        uid: String,
+        emoji: String
+    ): Result<Unit> = runCatching {
+        val msgRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .document(messageId)
+
+        db.runTransaction { tx ->
+            val snap = tx.get(msgRef)
+            @Suppress("UNCHECKED_CAST")
+            val currentReactions = (snap.get("reactions") as? Map<String, String>) ?: emptyMap()
+            val updated = currentReactions.toMutableMap()
+            if (updated[uid] == emoji) {
+                updated.remove(uid)
+            } else {
+                updated[uid] = emoji
+            }
+            tx.update(msgRef, "reactions", updated)
+        }.await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun deleteMessage(conversationId: String, messageId: String): Result<Unit> = runCatching {
+        db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .document(messageId)
+            .delete()
+            .await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override fun observeStatuses(): Flow<List<StatusRecord>> = callbackFlow {
+        val reg = db.collection("statuses")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(40)
+            .addSnapshotListener { snap, _ ->
+                val now = System.currentTimeMillis()
+                val list = snap?.documents?.mapNotNull { it.toStatusRecord() }
+                    ?.filter { it.expiresAt > now }
+                    .orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    override suspend fun publishStatus(
+        me: UserProfile,
+        caption: String,
+        artKind: ArtKind
+    ): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        val id = "st_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val payload = mapOf(
+            "id" to id,
+            "authorUid" to me.uid,
+            "authorName" to me.displayName,
+            "authorHandle" to me.handle,
+            "caption" to caption.trim(),
+            "artKind" to artKind.name,
+            "createdAt" to now,
+            "expiresAt" to (now + 24L * 60L * 60L * 1000L)
+        )
+        db.collection("statuses").document(id).set(payload).await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override fun observeCalls(uid: String): Flow<List<CallHistoryRecord>> = callbackFlow {
+        val reg = db.collection("calls")
+            .whereArrayContains("participantIds", uid)
+            .addSnapshotListener { snap, _ ->
+                val list = snap?.documents?.mapNotNull { it.toCallHistoryRecord() }
+                    ?.sortedByDescending { it.createdAt }
+                    .orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    override suspend fun createCall(
+        me: UserProfile,
+        calleeUid: String,
+        calleeName: String,
+        mediaType: CallMediaType
+    ): Result<String> = runCatching {
+        val now = System.currentTimeMillis()
+        val id = "call_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val payload = mapOf(
+            "id" to id,
+            "callerUid" to me.uid,
+            "callerName" to me.displayName,
+            "calleeUid" to calleeUid,
+            "calleeName" to calleeName,
+            "participantIds" to listOf(me.uid, calleeUid),
+            "mediaType" to mediaType.name,
+            "status" to "RINGING",
+            "createdAt" to now
+        )
+        db.collection("calls").document(id).set(payload).await()
+        id
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun endCall(callId: String): Result<Unit> = runCatching {
+        db.collection("calls").document(callId).update("status", "ENDED").await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    private fun DocumentSnapshot.toUserProfile(): UserProfile? {
+        val uid = getString("uid") ?: return null
+        val name = getString("displayName") ?: return null
+        val handle = getString("handle") ?: return null
+        val email = getString("email") ?: ""
+        val bio = getString("bio") ?: ""
+        val presence = runCatching {
+            UserPresence.valueOf(getString("presence") ?: UserPresence.ONLINE.name)
+        }.getOrDefault(UserPresence.ONLINE)
+        val fallbackAvatar = AuthValidator.avatarFor(name, uid)
+        return UserProfile(
+            uid = uid,
+            displayName = name,
+            handle = handle,
+            email = email,
+            bio = bio,
+            presence = presence,
+            avatarStartHex = getLong("avatarStartHex") ?: fallbackAvatar.startColorHex,
+            avatarEndHex = getLong("avatarEndHex") ?: fallbackAvatar.endColorHex,
+            createdAt = getLong("createdAt") ?: 0L,
+            lastSeenAt = getLong("lastSeenAt") ?: 0L
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun DocumentSnapshot.toConversationRecord(): ConversationRecord? {
+        val id = getString("id") ?: id
+        val type = getString("type") ?: "DIRECT"
+        val participantIds = (get("participantIds") as? List<String>) ?: return null
+        val adminIds = (get("adminIds") as? List<String>) ?: emptyList()
+        val names = (get("participantNames") as? Map<String, String>) ?: emptyMap()
+        val handles = (get("participantHandles") as? Map<String, String>) ?: emptyMap()
+        return ConversationRecord(
+            id = id,
+            type = type,
+            title = getString("title") ?: "",
+            description = getString("description") ?: "",
+            participantIds = participantIds,
+            adminIds = adminIds,
+            participantNames = names,
+            participantHandles = handles,
+            lastMessageText = getString("lastMessageText") ?: "",
+            lastMessageSenderId = getString("lastMessageSenderId") ?: "",
+            lastMessageAt = getLong("lastMessageAt") ?: 0L,
+            createdAt = getLong("createdAt") ?: 0L
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun DocumentSnapshot.toMessageRecord(): MessageRecord? {
+        val id = getString("id") ?: id
+        val senderId = getString("senderId") ?: return null
+        val text = getString("text") ?: return null
+        val reactions = (get("reactions") as? Map<String, String>) ?: emptyMap()
+        return MessageRecord(
+            id = id,
+            senderId = senderId,
+            senderName = getString("senderName") ?: "Usuário",
+            text = text,
+            replyToId = getString("replyToId"),
+            replyToSender = getString("replyToSender"),
+            replyToPreview = getString("replyToPreview"),
+            reactions = reactions,
+            createdAt = getLong("createdAt") ?: 0L
+        )
+    }
+
+    private fun DocumentSnapshot.toStatusRecord(): StatusRecord? {
+        val id = getString("id") ?: id
+        val authorUid = getString("authorUid") ?: return null
+        val caption = getString("caption") ?: return null
+        val artKind = runCatching {
+            ArtKind.valueOf(getString("artKind") ?: ArtKind.STUDIO.name)
+        }.getOrDefault(ArtKind.STUDIO)
+        return StatusRecord(
+            id = id,
+            authorUid = authorUid,
+            authorName = getString("authorName") ?: "Usuário",
+            authorHandle = getString("authorHandle") ?: "usuario",
+            caption = caption,
+            artKind = artKind,
+            createdAt = getLong("createdAt") ?: 0L,
+            expiresAt = getLong("expiresAt") ?: 0L
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun DocumentSnapshot.toCallHistoryRecord(): CallHistoryRecord? {
+        val id = getString("id") ?: id
+        val callerUid = getString("callerUid") ?: return null
+        val calleeUid = getString("calleeUid") ?: return null
+        val participantIds = (get("participantIds") as? List<String>) ?: return null
+        val mediaType = runCatching {
+            CallMediaType.valueOf(getString("mediaType") ?: CallMediaType.VOICE.name)
+        }.getOrDefault(CallMediaType.VOICE)
+        return CallHistoryRecord(
+            id = id,
+            callerUid = callerUid,
+            callerName = getString("callerName") ?: "Usuário",
+            calleeUid = calleeUid,
+            calleeName = getString("calleeName") ?: "Usuário",
+            participantIds = participantIds,
+            mediaType = mediaType,
+            status = getString("status") ?: "ENDED",
+            createdAt = getLong("createdAt") ?: 0L
+        )
+    }
+
+    private fun mapFirebaseError(t: Throwable): String {
+        if (t.message == "HANDLE_TAKEN") return "Este @usuario já está em uso. Escolha outro."
+        return when (t) {
+            is FirebaseNetworkException -> "Sem conexão com a internet. Verifique sua rede."
+            is FirebaseAuthWeakPasswordException -> "A senha é fraca demais. Use ao menos 8 caracteres com letras e números."
+            is FirebaseAuthUserCollisionException -> "Este e-mail já está cadastrado. Tente entrar na sua conta."
+            is FirebaseAuthInvalidUserException -> "Conta não encontrada. Verifique o e-mail ou crie uma conta."
+            is FirebaseAuthInvalidCredentialsException -> "E-mail ou senha incorretos."
+            is FirebaseAuthException -> when (t.errorCode) {
+                "ERROR_TOO_MANY_REQUESTS" -> "Muitas tentativas. Aguarde alguns minutos e tente novamente."
+                "ERROR_OPERATION_NOT_ALLOWED" -> "Ative E-mail/senha no Firebase Console (Authentication > Sign-in method)."
+                else -> "Falha na autenticação (${t.errorCode})."
+            }
+            is FirebaseFirestoreException -> when (t.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Permissão negada no Firestore. Publique o arquivo firestore.rules no Firebase Console."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "Servidor indisponível no momento. Tente novamente."
+                else -> "Erro ao sincronizar dados (${t.code.name})."
+            }
+            else -> t.message ?: "Erro inesperado. Tente novamente."
+        }
+    }
+}

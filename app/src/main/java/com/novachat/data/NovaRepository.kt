@@ -1,0 +1,135 @@
+package com.novachat.data
+
+import androidx.compose.runtime.Immutable
+import com.novachat.model.ArtKind
+import com.novachat.model.CallMediaType
+import com.novachat.model.ReplyReference
+import com.novachat.model.UserPresence
+import kotlinx.coroutines.flow.Flow
+
+@Immutable
+data class AuthSession(
+    val uid: String,
+    val email: String,
+    val isEmailVerified: Boolean
+)
+
+@Immutable
+data class UserProfile(
+    val uid: String,
+    val displayName: String,
+    val handle: String,
+    val email: String,
+    val bio: String,
+    val presence: UserPresence,
+    val avatarStartHex: Long,
+    val avatarEndHex: Long,
+    val createdAt: Long,
+    val lastSeenAt: Long
+)
+
+@Immutable
+data class ConversationRecord(
+    val id: String,
+    val type: String, // DIRECT | GROUP
+    val title: String,
+    val description: String,
+    val participantIds: List<String>,
+    val adminIds: List<String>,
+    val participantNames: Map<String, String>,
+    val participantHandles: Map<String, String>,
+    val lastMessageText: String,
+    val lastMessageSenderId: String,
+    val lastMessageAt: Long,
+    val createdAt: Long
+)
+
+@Immutable
+data class MessageRecord(
+    val id: String,
+    val senderId: String,
+    val senderName: String,
+    val text: String,
+    val replyToId: String? = null,
+    val replyToSender: String? = null,
+    val replyToPreview: String? = null,
+    val reactions: Map<String, String> = emptyMap(),
+    val createdAt: Long
+)
+
+@Immutable
+data class StatusRecord(
+    val id: String,
+    val authorUid: String,
+    val authorName: String,
+    val authorHandle: String,
+    val caption: String,
+    val artKind: ArtKind,
+    val createdAt: Long,
+    val expiresAt: Long
+)
+
+@Immutable
+data class CallHistoryRecord(
+    val id: String,
+    val callerUid: String,
+    val callerName: String,
+    val calleeUid: String,
+    val calleeName: String,
+    val participantIds: List<String>,
+    val mediaType: CallMediaType,
+    val status: String, // RINGING | ENDED | MISSED
+    val createdAt: Long
+)
+
+interface NovaRepository {
+    fun currentSession(): AuthSession?
+    suspend fun signIn(email: String, password: String): Result<UserProfile>
+    suspend fun signUp(displayName: String, handle: String, email: String, password: String): Result<UserProfile>
+    suspend fun sendPasswordReset(email: String): Result<Unit>
+    suspend fun resendEmailVerification(): Result<Unit>
+    suspend fun reloadEmailVerified(): Result<Boolean>
+    fun signOut()
+
+    fun observeCurrentUser(uid: String): Flow<UserProfile?>
+    fun observeAllUsers(): Flow<List<UserProfile>>
+    suspend fun findUserByHandle(handle: String): Result<UserProfile?>
+    suspend fun updatePresence(uid: String, presence: UserPresence): Result<Unit>
+    suspend fun updateProfile(uid: String, displayName: String, bio: String): Result<Unit>
+
+    fun observeConversations(uid: String): Flow<List<ConversationRecord>>
+    suspend fun getOrCreateDirectConversation(me: UserProfile, other: UserProfile): Result<String>
+    suspend fun createGroupConversation(
+        me: UserProfile,
+        title: String,
+        description: String,
+        members: List<UserProfile>
+    ): Result<String>
+
+    fun observeMessages(conversationId: String): Flow<List<MessageRecord>>
+    suspend fun sendMessage(
+        conversationId: String,
+        me: UserProfile,
+        text: String,
+        replyTo: ReplyReference?
+    ): Result<Unit>
+    suspend fun toggleReaction(
+        conversationId: String,
+        messageId: String,
+        uid: String,
+        emoji: String
+    ): Result<Unit>
+    suspend fun deleteMessage(conversationId: String, messageId: String): Result<Unit>
+
+    fun observeStatuses(): Flow<List<StatusRecord>>
+    suspend fun publishStatus(me: UserProfile, caption: String, artKind: ArtKind): Result<Unit>
+
+    fun observeCalls(uid: String): Flow<List<CallHistoryRecord>>
+    suspend fun createCall(
+        me: UserProfile,
+        calleeUid: String,
+        calleeName: String,
+        mediaType: CallMediaType
+    ): Result<String>
+    suspend fun endCall(callId: String): Result<Unit>
+}

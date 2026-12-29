@@ -18,7 +18,7 @@ import com.novachat.ui.theme.NovaChatTheme
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: NovaChatViewModel by viewModels()
+    private val viewModel: NovaChatViewModel by viewModels { NovaChatViewModel.Factory }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()

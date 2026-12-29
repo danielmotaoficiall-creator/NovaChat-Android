@@ -19,10 +19,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.novachat.state.NovaChatViewModel
 import com.novachat.ui.components.CallOverlayView
+import com.novachat.ui.components.CreateGroupDialog
+import com.novachat.ui.components.FindByHandleDialog
 import com.novachat.ui.components.FloatingPillBottomBar
 import com.novachat.ui.components.FloatingToastBanner
 import com.novachat.ui.components.LightboxOverlayView
 import com.novachat.ui.components.MainNavTab
+import com.novachat.ui.components.PublishStatusDialog
 import com.novachat.ui.components.QrCodeOverlay
 import com.novachat.ui.components.StoryViewerOverlay
 import com.novachat.ui.screens.CallsScreen
@@ -58,7 +61,8 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route ?: NovaRoutes.WELCOME
+    val startDestination = if (uiState.isAuthenticated) NovaRoutes.CHATS else NovaRoutes.WELCOME
+    val currentRoute = navBackStackEntry?.destination?.route ?: startDestination
     val clipboard = LocalClipboardManager.current
     val reduced = NovaTheme.reducedMotion
 
@@ -67,7 +71,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
-            startDestination = NovaRoutes.WELCOME,
+            startDestination = startDestination,
             enterTransition = { fadeIn(NovaMotion.standardTween(reduced)) },
             exitTransition = { fadeOut(NovaMotion.fastTween(reduced)) },
             popEnterTransition = { fadeIn(NovaMotion.standardTween(reduced)) },
@@ -76,24 +80,21 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             composable(NovaRoutes.WELCOME) {
                 WelcomeScreen(
                     uiState = uiState,
+                    onEmailChange = viewModel::updateLoginEmail,
+                    onPasswordChange = viewModel::updateLoginPassword,
                     onLoginClick = {
-                        viewModel.performWelcomeLogin {
+                        viewModel.signIn {
                             navController.navigate(NovaRoutes.CHATS) {
                                 popUpTo(NovaRoutes.WELCOME) { inclusive = true }
                             }
                         }
                     },
+                    onForgotPasswordClick = viewModel::sendPasswordReset,
                     onCreateAccountClick = {
-                        viewModel.resetSignup()
+                        viewModel.resetSignupForm()
                         navController.navigate(NovaRoutes.SIGNUP)
                     },
-                    onGuestClick = {
-                        navController.navigate(NovaRoutes.CHATS) {
-                            popUpTo(NovaRoutes.WELCOME) { inclusive = true }
-                        }
-                        viewModel.showSnackbar("Modo convidado ativado")
-                    },
-                    onCycleTheme = { viewModel.cycleThemeMode() }
+                    onCycleTheme = viewModel::cycleThemeMode
                 )
             }
 
@@ -104,18 +105,14 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             ) {
                 SignupOtpScreen(
                     uiState = uiState,
-                    onBack = {
-                        if (uiState.signupStep == 2) viewModel.backToSignupStep1()
-                        else navController.popBackStack()
-                    },
+                    onBack = { navController.popBackStack() },
                     onNameChange = viewModel::updateSignupName,
                     onHandleChange = viewModel::updateSignupHandle,
-                    onPhoneChange = viewModel::updateSignupPhone,
-                    onNextStep = { viewModel.advanceToOtpStep() },
-                    onOtpDigitChange = viewModel::updateOtpDigit,
-                    onAutofillOtp = viewModel::autofillDemoOtp,
-                    onConfirmOtp = {
-                        viewModel.confirmSignupOtp {
+                    onEmailChange = viewModel::updateSignupEmail,
+                    onPasswordChange = viewModel::updateSignupPassword,
+                    onConfirmPasswordChange = viewModel::updateSignupConfirmPassword,
+                    onSubmitSignup = {
+                        viewModel.submitSignup {
                             navController.navigate(NovaRoutes.CHATS) {
                                 popUpTo(NovaRoutes.WELCOME) { inclusive = true }
                             }
@@ -128,18 +125,13 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                 ChatsScreen(
                     uiState = uiState,
                     onOpenChat = { id ->
-                        viewModel.openChat(id)
+                        viewModel.openConversation(id)
                         navController.navigate(NovaRoutes.CHAT_DETAIL)
                     },
                     onOpenStatus = { navController.navigate(NovaRoutes.STATUS) },
                     onOpenSearch = { navController.navigate(NovaRoutes.GLOBAL_SEARCH) },
-                    onOpenContacts = {
-                        navController.navigate(NovaRoutes.CONTACTS) {
-                            popUpTo(NovaRoutes.CHATS) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
+                    onOpenAddByHandle = { viewModel.setAddByHandleDialogOpen(true) },
+                    onOpenCreateGroup = { viewModel.setCreateGroupDialogOpen(true) },
                     onCycleTheme = viewModel::cycleThemeMode,
                     onSelectFilter = viewModel::setChatFilter
                 )
@@ -149,7 +141,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                 StatusScreen(
                     uiState = uiState,
                     onBack = { navController.popBackStack() },
-                    onPublishQuickStory = viewModel::publishQuickStory,
+                    onOpenPublishDialog = { viewModel.setPublishStatusDialogOpen(true) },
                     onOpenStory = viewModel::openStory
                 )
             }
@@ -166,20 +158,23 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         viewModel.openGroup(grpId)
                         navController.navigate(NovaRoutes.GROUP_DETAIL)
                     },
-                    onOpenMedia = { navController.navigate(NovaRoutes.MEDIA) },
+                    onOpenMedia = {
+                        viewModel.setMediaTab("Links")
+                        navController.navigate(NovaRoutes.MEDIA)
+                    },
                     onStartCall = { type ->
-                        val chat = uiState.activeChat
-                        viewModel.startCall(chat.name, chat.avatar, type)
+                        val chat = uiState.activeChat ?: return@ChatDetailScreen
+                        val conv = uiState.conversations.firstOrNull { it.id == chat.id }
+                        val calleeUid = conv?.participantIds?.firstOrNull { it != uiState.userUid }.orEmpty()
+                        viewModel.startCallWithUser(calleeUid, chat.name, chat.avatar, type)
                     },
                     onComposerChange = viewModel::updateComposerText,
-                    onSendMessage = { viewModel.sendMessage(simulateReply = true) },
-                    onRecordHint = { viewModel.showSnackbar("Segure para gravar nota de voz HD") },
+                    onSendMessage = viewModel::sendMessage,
                     onToggleMessageActions = viewModel::toggleReactionBar,
                     onReactMessage = viewModel::reactToMessage,
+                    onDeleteMessage = viewModel::deleteMessage,
                     onStartReply = viewModel::startReply,
-                    onCancelReply = viewModel::cancelReply,
-                    onToggleAudio = viewModel::toggleAudioPlayback,
-                    onOpenPhotoLightbox = viewModel::openLightbox
+                    onCancelReply = viewModel::cancelReply
                 )
             }
 
@@ -194,20 +189,22 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         navController.navigate(NovaRoutes.GLOBAL_SEARCH)
                     },
                     onCallGroup = { type ->
-                        val g = uiState.activeGroup
-                        viewModel.startCall(g.name, g.avatar, type)
+                        val g = uiState.activeGroup ?: return@GroupDetailScreen
+                        viewModel.startCallWithUser("", g.name, g.avatar, type)
                     },
-                    onOpenMedia = { navController.navigate(NovaRoutes.MEDIA) },
+                    onOpenMedia = {
+                        viewModel.setMediaTab("Links")
+                        navController.navigate(NovaRoutes.MEDIA)
+                    },
                     onCopyInvite = { link ->
                         clipboard.setText(AnnotatedString(link))
-                        viewModel.showSnackbar("Link copiado: $link")
+                        viewModel.showSnackbar("Identificador copiado: $link")
                     },
-                    onOpenLightbox = viewModel::openLightbox,
-                    onOpenMemberChat = { memberId ->
-                        viewModel.openChat(memberId)
-                        navController.navigate(NovaRoutes.CHAT_DETAIL)
-                    },
-                    onFeedback = viewModel::showSnackbar
+                    onOpenMemberChat = { memberUid ->
+                        viewModel.startDirectChatWithUser(memberUid) {
+                            navController.navigate(NovaRoutes.CHAT_DETAIL)
+                        }
+                    }
                 )
             }
 
@@ -219,14 +216,20 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onSelectScope = viewModel::setGlobalScope,
                     onRemoveRecent = viewModel::removeRecentSearch,
                     onOpenChat = { id ->
-                        viewModel.openChat(id)
-                        navController.navigate(NovaRoutes.CHAT_DETAIL)
+                        if (uiState.conversations.any { it.id == id }) {
+                            viewModel.openConversation(id)
+                            navController.navigate(NovaRoutes.CHAT_DETAIL)
+                        } else {
+                            viewModel.startDirectChatWithUser(id) {
+                                navController.navigate(NovaRoutes.CHAT_DETAIL)
+                            }
+                        }
                     },
                     onOpenDocs = {
                         viewModel.setMediaTab("Documentos")
                         navController.navigate(NovaRoutes.MEDIA)
                     },
-                    onOpenLink = { domain -> viewModel.showSnackbar("Abrindo $domain") }
+                    onOpenLink = { domain -> viewModel.showSnackbar("Link: $domain") }
                 )
             }
 
@@ -235,12 +238,14 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     uiState = uiState,
                     onSelectFilter = viewModel::setCallFilter,
                     onCreateLink = {
-                        val link = "novachat.app/c/9x4k"
+                        val link = "@${uiState.userHandle}"
                         clipboard.setText(AnnotatedString(link))
-                        viewModel.showSnackbar("Link de chamada copiado: $link")
+                        viewModel.showSnackbar("Usuário copiado: $link")
                     },
                     onStartCall = { record ->
-                        viewModel.startCall(record.name, record.avatar, record.mediaType)
+                        val raw = uiState.callRecords.firstOrNull { it.id == record.id }
+                        val otherUid = raw?.participantIds?.firstOrNull { it != uiState.userUid }.orEmpty()
+                        viewModel.startCallWithUser(otherUid, record.name, record.avatar, record.mediaType)
                     }
                 )
             }
@@ -250,13 +255,14 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     uiState = uiState,
                     onSearchChange = viewModel::updateContactSearch,
                     onSelectFilter = viewModel::setContactFilter,
-                    onInviteNew = { viewModel.showSnackbar("Convite de contato pronto para compartilhar") },
+                    onOpenAddByHandle = { viewModel.setAddByHandleDialogOpen(true) },
                     onChatContact = { contact ->
-                        viewModel.openChat(contact.id)
-                        navController.navigate(NovaRoutes.CHAT_DETAIL)
+                        viewModel.startDirectChatWithUser(contact.id) {
+                            navController.navigate(NovaRoutes.CHAT_DETAIL)
+                        }
                     },
                     onCallContact = { contact, type ->
-                        viewModel.startCall(contact.name, contact.avatar, type)
+                        viewModel.startCallWithUser(contact.id, contact.name, contact.avatar, type)
                     }
                 )
             }
@@ -266,8 +272,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     uiState = uiState,
                     onBack = { navController.popBackStack() },
                     onSelectTab = viewModel::setMediaTab,
-                    onOpenLightbox = viewModel::openLightbox,
-                    onDownloadDoc = { name -> viewModel.showSnackbar("Baixando $name...") }
+                    onOpenLink = { domain -> viewModel.showSnackbar("Link: $domain") }
                 )
             }
 
@@ -276,19 +281,27 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     uiState = uiState,
                     onOpenQr = { viewModel.setQrSheetOpen(true) },
                     onCyclePresence = viewModel::cycleUserPresence,
-                    onCopyPhone = {
-                        clipboard.setText(AnnotatedString(uiState.userPhone))
-                        viewModel.showSnackbar("Número copiado para a área de transferência")
+                    onCopyHandle = {
+                        clipboard.setText(AnnotatedString("@${uiState.userHandle}"))
+                        viewModel.showSnackbar("@${uiState.userHandle} copiado!")
                     },
+                    onResendVerification = viewModel::resendVerificationEmail,
+                    onRefreshVerification = viewModel::refreshEmailVerification,
                     onSelectTheme = viewModel::setThemeMode,
                     onToggleReducedMotion = viewModel::toggleReducedMotion,
-                    onSettingTap = { title -> viewModel.showSnackbar("$title configurado") }
+                    onSignOut = {
+                        viewModel.signOut {
+                            navController.navigate(NovaRoutes.WELCOME) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        }
+                    }
                 )
             }
         }
 
-        // Unified Floating Pill Navigation Bar (only on the 4 top-level destinations)
-        if (currentRoute in topLevelRoutes) {
+        // Unified Floating Pill Navigation Bar (only when authenticated & on top-level tabs)
+        if (uiState.isAuthenticated && currentRoute in topLevelRoutes) {
             FloatingPillBottomBar(
                 currentRoute = currentRoute,
                 unreadCount = uiState.totalUnreadCount,
@@ -305,14 +318,46 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             )
         }
 
+        // Real Action Dialogs
+        if (uiState.addByHandleDialogOpen) {
+            FindByHandleDialog(
+                onDismiss = { viewModel.setAddByHandleDialogOpen(false) },
+                onSubmitHandle = { handle ->
+                    viewModel.findAndOpenChatByHandle(handle) {
+                        navController.navigate(NovaRoutes.CHAT_DETAIL)
+                    }
+                }
+            )
+        }
+
+        if (uiState.createGroupDialogOpen) {
+            CreateGroupDialog(
+                contacts = uiState.contacts,
+                onDismiss = { viewModel.setCreateGroupDialogOpen(false) },
+                onCreateGroup = { title, desc, members ->
+                    viewModel.createGroup(title, desc, members) {
+                        navController.navigate(NovaRoutes.CHAT_DETAIL)
+                    }
+                }
+            )
+        }
+
+        if (uiState.publishStatusDialogOpen) {
+            PublishStatusDialog(
+                onDismiss = { viewModel.setPublishStatusDialogOpen(false) },
+                onPublish = viewModel::publishStatus
+            )
+        }
+
         // Fullscreen & Sheet Overlays
         if (uiState.qrSheetOpen) {
             QrCodeOverlay(
                 handle = uiState.userHandle,
                 onDismiss = { viewModel.setQrSheetOpen(false) },
                 onShare = {
+                    clipboard.setText(AnnotatedString("@${uiState.userHandle}"))
                     viewModel.setQrSheetOpen(false)
-                    viewModel.showSnackbar("QR Code compartilhado!")
+                    viewModel.showSnackbar("@${uiState.userHandle} copiado para compartilhar!")
                 }
             )
         }

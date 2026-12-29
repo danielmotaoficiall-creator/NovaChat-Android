@@ -3,8 +3,9 @@
 build/
 app/build/
 
-# Local environment config (SDK paths, secrets)
+# Local environment config & Firebase keys (do not commit raw project config to public repos)
 local.properties
+app/google-services.json
 
 # Android Studio / IntelliJ
 .idea/
