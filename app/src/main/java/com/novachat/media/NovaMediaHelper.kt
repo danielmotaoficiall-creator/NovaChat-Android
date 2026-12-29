@@ -27,10 +27,13 @@ import kotlin.math.roundToInt
 object NovaMediaHelper {
     const val MAX_INLINE_BYTES = 600_000
     const val CHUNK_SIZE_BYTES = 580_000
-    const val MAX_MEDIA_UPLOAD_BYTES = 10L * 1024L * 1024L // 10 MB
+    const val MAX_IMAGE_INPUT_BYTES = 50L * 1024L * 1024L // 50 MB source image
+    const val MAX_VIDEO_UPLOAD_BYTES = 25L * 1024L * 1024L // 25 MB current storage cap
+    const val MAX_DOC_UPLOAD_BYTES = 20L * 1024L * 1024L // 20 MB documents
+    const val MAX_MEDIA_UPLOAD_BYTES = MAX_VIDEO_UPLOAD_BYTES
 
-    private const val MAX_IMAGE_DIMENSION = 1280
-    private const val MAX_IMAGE_TARGET_BYTES = 540_000
+    private const val MAX_IMAGE_DIMENSION = 1600
+    private const val MAX_IMAGE_TARGET_BYTES = 560_000
     private const val MAX_THUMB_DIMENSION = 480
 
     fun authority(context: Context): String = "${context.packageName}.fileprovider"
@@ -49,6 +52,23 @@ object NovaMediaHelper {
         return uri to file
     }
 
+    suspend fun prepareImageFromFile(
+        context: Context,
+        file: File,
+        caption: String = ""
+    ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!file.exists() || file.length() <= 0L) {
+                error("Não foi possível ler a foto capturada.")
+            }
+            if (file.length() > MAX_IMAGE_INPUT_BYTES) {
+                error("A imagem excede o limite máximo de 50 MB.")
+            }
+            val uri = FileProvider.getUriForFile(context, authority(context), file)
+            prepareImage(context, uri, caption).getOrThrow()
+        }
+    }
+
     suspend fun prepareImage(
         context: Context,
         uri: Uri,
@@ -56,12 +76,18 @@ object NovaMediaHelper {
     ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
+            val reportedSize = queryFileSize(context, uri)
+            if (reportedSize != null && reportedSize > MAX_IMAGE_INPUT_BYTES) {
+                error("A imagem excede o limite máximo de 50 MB.")
+            }
+
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                ?: error("Não foi possível ler a imagem selecionada.")
+            val boundsStream = resolver.openInputStream(uri)
+                ?: error("Não foi possível abrir a imagem selecionada.")
+            boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
 
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                error("Imagem inválida ou corrompida.")
+                error("Imagem inválida ou formato não suportado.")
             }
 
             var sampleSize = 1
@@ -72,8 +98,10 @@ object NovaMediaHelper {
             }
 
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val rawBitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
-                ?: error("Não foi possível decodificar a imagem.")
+            val decodeStream = resolver.openInputStream(uri)
+                ?: error("Não foi possível abrir a imagem selecionada.")
+            val rawBitmap = decodeStream.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                ?: error("Não foi possível decodificar a imagem selecionada.")
 
             val rotated = rotateByExif(context, uri, rawBitmap)
             val scaled = scaleDownIfNeeded(rotated, MAX_IMAGE_DIMENSION)
@@ -82,6 +110,9 @@ object NovaMediaHelper {
 
             val compressed = compressJpegToTarget(scaled, MAX_IMAGE_TARGET_BYTES)
             scaled.recycle()
+            if (compressed.isEmpty()) {
+                error("Falha ao processar a imagem selecionada.")
+            }
 
             val fileName = sanitizeFileName(queryDisplayName(context, uri) ?: "foto_${System.currentTimeMillis()}.jpg")
             AttachmentPayload(
@@ -102,7 +133,12 @@ object NovaMediaHelper {
     ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
-            val bytes = readUriBytesWithLimit(context, uri, MAX_MEDIA_UPLOAD_BYTES)
+            val bytes = readUriBytesWithLimit(
+                context = context,
+                uri = uri,
+                maxBytes = MAX_VIDEO_UPLOAD_BYTES,
+                overLimitMessage = "Vídeo acima do limite atual de 25 MB. Vídeos maiores (até 3 GB) exigem armazenamento dedicado de arquivos em nuvem."
+            )
             if (bytes.isEmpty()) error("Vídeo vazio ou ilegível.")
 
             var durationMs = 0L
@@ -147,7 +183,12 @@ object NovaMediaHelper {
     ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
-            val bytes = readUriBytesWithLimit(context, uri, MAX_MEDIA_UPLOAD_BYTES)
+            val bytes = readUriBytesWithLimit(
+                context = context,
+                uri = uri,
+                maxBytes = MAX_DOC_UPLOAD_BYTES,
+                overLimitMessage = "O documento excede o limite atual de 20 MB."
+            )
             if (bytes.isEmpty()) error("O documento selecionado está vazio.")
 
             val rawName = queryDisplayName(context, uri) ?: "documento_${System.currentTimeMillis()}"
@@ -222,10 +263,14 @@ object NovaMediaHelper {
 
     fun formatFileSize(bytes: Long): String {
         if (bytes <= 0L) return "0 B"
+        val kb = 1024L
+        val mb = kb * 1024L
+        val gb = mb * 1024L
         return when {
-            bytes < 1024L -> "$bytes B"
-            bytes < 1024L * 1024L -> "${(bytes / 1024.0).roundToInt()} KB"
-            else -> String.format(Locale("pt", "BR"), "%.1f MB", bytes / (1024.0 * 1024.0))
+            bytes < kb -> "$bytes B"
+            bytes < mb -> "${(bytes / kb.toDouble()).roundToInt()} KB"
+            bytes < gb -> String.format(Locale("pt", "BR"), "%.1f MB", bytes / mb.toDouble())
+            else -> String.format(Locale("pt", "BR"), "%.1f GB", bytes / gb.toDouble())
         }
     }
 
@@ -261,30 +306,36 @@ object NovaMediaHelper {
         }.getOrNull()
     }
 
-    private fun readUriBytesWithLimit(context: Context, uri: Uri, maxBytes: Long): ByteArray {
-        // Fast check via OpenableColumns.SIZE if available
-        runCatching {
+    private fun queryFileSize(context: Context, uri: Uri): Long? {
+        return runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst() && !c.isNull(0)) {
-                    val size = c.getLong(0)
-                    if (size > maxBytes) {
-                        error("O arquivo excede o limite de ${formatFileSize(maxBytes)}.")
-                    }
-                }
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
             }
+        }.getOrNull()
+    }
+
+    private fun readUriBytesWithLimit(
+        context: Context,
+        uri: Uri,
+        maxBytes: Long,
+        overLimitMessage: String
+    ): ByteArray {
+        val reportedSize = queryFileSize(context, uri)
+        if (reportedSize != null && reportedSize > maxBytes) {
+            error(overLimitMessage)
         }
         val input = context.contentResolver.openInputStream(uri)
             ?: error("Não foi possível abrir o arquivo selecionado.")
         return input.use { stream ->
             val out = ByteArrayOutputStream()
-            val buf = ByteArray(16 * 1024)
+            val buf = ByteArray(32 * 1024)
             var total = 0L
             while (true) {
                 val read = stream.read(buf)
                 if (read <= 0) break
                 total += read
                 if (total > maxBytes) {
-                    error("O arquivo excede o limite de ${formatFileSize(maxBytes)}.")
+                    error(overLimitMessage)
                 }
                 out.write(buf, 0, read)
             }

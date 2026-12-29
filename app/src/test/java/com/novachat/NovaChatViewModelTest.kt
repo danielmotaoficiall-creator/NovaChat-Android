@@ -270,9 +270,11 @@ class NovaChatViewModelTest {
         assertEquals("0:08", state.activeChat!!.messages[1].audioDuration)
         assertEquals("Daniel Mota", state.activeChat!!.messages[4].contactName)
 
-        // Filename path-traversal sanitization
+        // Filename path-traversal sanitization & media limits
         assertEquals("seguro.pdf", com.novachat.media.NovaMediaHelper.sanitizeFileName("../../etc/seguro.pdf"))
         assertEquals("0:08", com.novachat.media.NovaMediaHelper.formatDuration(8_000L))
+        assertEquals(50L * 1024L * 1024L, com.novachat.media.NovaMediaHelper.MAX_IMAGE_INPUT_BYTES)
+        assertTrue(com.novachat.media.NovaMediaHelper.formatFileSize(3L * 1024L * 1024L * 1024L).contains("GB"))
     }
 
     @Test

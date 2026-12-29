@@ -142,9 +142,8 @@ fun ChatDetailScreen(
     var showAttachmentDialog by remember { mutableStateOf(false) }
     var showContactDialog by remember { mutableStateOf(false) }
     var isProcessingAttachment by remember { mutableStateOf(false) }
-    var pendingCameraAction by remember { mutableStateOf<String?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingCameraAction by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraFilePath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
 
     // Voice recorder & player (properly released on dispose)
     val voiceRecorder = remember { NovaVoiceRecorder() }
@@ -203,52 +202,56 @@ fun ChatDetailScreen(
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val uri = pendingCameraUri
-        val file = pendingCameraFile
-        pendingCameraUri = null
-        pendingCameraFile = null
-        if (success && uri != null) {
+        val path = pendingCameraFilePath
+        pendingCameraFilePath = null
+        val file = path?.let { File(it) }
+        if (success && file != null && file.exists() && file.length() > 0L) {
             scope.launch {
                 isProcessingAttachment = true
-                NovaMediaHelper.prepareImage(context, uri).fold(
+                NovaMediaHelper.prepareImageFromFile(context, file).fold(
                     onSuccess = { onSendAttachment(it) },
                     onFailure = { onShowMessage(it.message ?: "Não foi possível preparar a foto.") }
                 )
-                runCatching { file?.delete() }
+                runCatching { file.delete() }
                 isProcessingAttachment = false
             }
         } else {
             runCatching { file?.delete() }
+            if (success) onShowMessage("Não foi possível recuperar a foto capturada. Tente novamente.")
         }
     }
 
     val captureVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CaptureVideo()
     ) { success ->
-        val uri = pendingCameraUri
-        val file = pendingCameraFile
-        pendingCameraUri = null
-        pendingCameraFile = null
-        if (success && uri != null) {
+        val path = pendingCameraFilePath
+        pendingCameraFilePath = null
+        val file = path?.let { File(it) }
+        if (success && file != null && file.exists() && file.length() > 0L) {
             scope.launch {
                 isProcessingAttachment = true
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    NovaMediaHelper.authority(context),
+                    file
+                )
                 NovaMediaHelper.prepareVideo(context, uri).fold(
                     onSuccess = { onSendAttachment(it) },
                     onFailure = { onShowMessage(it.message ?: "Não foi possível preparar o vídeo.") }
                 )
-                runCatching { file?.delete() }
+                runCatching { file.delete() }
                 isProcessingAttachment = false
             }
         } else {
             runCatching { file?.delete() }
+            if (success) onShowMessage("Não foi possível recuperar o vídeo gravado. Tente novamente.")
         }
     }
 
     fun launchCameraPhotoNow() {
         runCatching {
             val (uri, file) = NovaMediaHelper.createTempCameraImageUri(context)
-            pendingCameraUri = uri
-            pendingCameraFile = file
+            pendingCameraFilePath = file.absolutePath
             takePictureLauncher.launch(uri)
         }.onFailure {
             onShowMessage("Não foi possível abrir a câmera.")
@@ -258,8 +261,7 @@ fun ChatDetailScreen(
     fun launchCameraVideoNow() {
         runCatching {
             val (uri, file) = NovaMediaHelper.createTempCameraVideoUri(context)
-            pendingCameraUri = uri
-            pendingCameraFile = file
+            pendingCameraFilePath = file.absolutePath
             captureVideoLauncher.launch(uri)
         }.onFailure {
             onShowMessage("Não foi possível abrir a câmera de vídeo.")

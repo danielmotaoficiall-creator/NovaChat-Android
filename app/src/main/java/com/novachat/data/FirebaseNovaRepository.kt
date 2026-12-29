@@ -376,7 +376,7 @@ class FirebaseNovaRepository(
         var chunkCount = 0
         if (bytes != null && bytes.size > NovaMediaHelper.MAX_INLINE_BYTES) {
             if (bytes.size.toLong() > NovaMediaHelper.MAX_MEDIA_UPLOAD_BYTES) {
-                error("O arquivo excede o limite de 10 MB.")
+                error("O arquivo excede o limite atual de ${NovaMediaHelper.formatFileSize(NovaMediaHelper.MAX_MEDIA_UPLOAD_BYTES)}.")
             }
             val chunkSize = NovaMediaHelper.CHUNK_SIZE_BYTES
             var offset = 0
