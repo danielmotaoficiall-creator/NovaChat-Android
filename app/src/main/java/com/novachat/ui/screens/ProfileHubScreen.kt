@@ -81,6 +81,7 @@ fun ProfileHubScreen(
     onOpenQr: () -> Unit,
     onSelectPresence: (UserPresence) -> Unit,
     onUpdateProfile: (displayName: String, bio: String, avatarBytes: ByteArray?, removeAvatar: Boolean, onDone: () -> Unit) -> Unit,
+    onClearProfileError: () -> Unit,
     onExportBackup: (outputUri: Uri, password: String, onDone: () -> Unit) -> Unit,
     onRestoreBackup: (inputUri: Uri, password: String, onDone: () -> Unit) -> Unit,
     onCopyHandle: () -> Unit,
@@ -95,7 +96,7 @@ fun ProfileHubScreen(
     val colors = NovaTheme.colors
     val presenceColor = presenceDotColor(uiState.userPresence)
 
-    var showEditProfile by remember { mutableStateOf(false) }
+    var showEditProfile by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showPresencePicker by remember { mutableStateOf(false) }
     var backupDialogMode by remember { mutableStateOf<BackupDialogMode?>(null) }
     var pendingBackupPassword by remember { mutableStateOf<String?>(null) }
@@ -126,7 +127,13 @@ fun ProfileHubScreen(
             initialName = uiState.userName,
             initialBio = uiState.userBio,
             initialAvatar = uiState.userAvatar,
-            onDismiss = { showEditProfile = false },
+            isSaving = uiState.profileSaving,
+            errorMessage = uiState.profileError,
+            onClearError = onClearProfileError,
+            onDismiss = {
+                onClearProfileError()
+                showEditProfile = false
+            },
             onShowMessage = onShowMessage,
             onSave = { name, bio, photoBytes, removePhoto ->
                 onUpdateProfile(name, bio, photoBytes, removePhoto) {
@@ -561,7 +568,7 @@ fun ProfileHubScreen(
                                 }
                                 Column {
                                     Text("Idioma", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                    Text("Português (Brasil) · NovaChat v2.4", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                                    Text("Português (Brasil) · NovaChat v2.4.1", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                                 }
                             }
                         }

@@ -275,23 +275,78 @@ object NovaMediaHelper {
             }
             val decodeStream = resolver.openInputStream(uri)
                 ?: error("Não foi possível abrir a foto selecionada.")
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             val raw = decodeStream.use {
-                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+                BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: error("Não foi possível decodificar a foto.")
             val rotated = rotateByExif(context, uri, raw)
             if (rotated !== raw) raw.recycle()
-            val side = min(rotated.width, rotated.height)
-            val startX = (rotated.width - side) / 2
-            val startY = (rotated.height - side) / 2
-            val square = Bitmap.createBitmap(rotated, startX, startY, side, side)
-            if (square !== rotated) rotated.recycle()
-            val scaled = scaleDownIfNeeded(square, 384)
-            if (scaled !== square) square.recycle()
-            val bytes = compressJpegToTarget(scaled, 95_000)
-            scaled.recycle()
-            if (bytes.isEmpty()) error("Falha ao processar a foto de perfil.")
-            bytes
+            cropAndCompressAvatar(rotated)
         }
+    }
+
+    suspend fun prepareAvatarPhotoFromFile(
+        file: File
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!file.exists() || file.length() <= 0L) {
+                error("Não foi possível abrir a foto capturada.")
+            }
+            if (file.length() > MAX_IMAGE_INPUT_BYTES) {
+                error("A foto de perfil excede o limite de 50 MB.")
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                error("Foto capturada inválida.")
+            }
+            var sample = 1
+            while (bounds.outWidth / sample > 768 || bounds.outHeight / sample > 768) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val raw = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+                ?: error("Não foi possível decodificar a foto capturada.")
+            val orientation = runCatching {
+                ExifInterface(file.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            val degrees = when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            val rotated = if (degrees == 0f) raw else {
+                val m = Matrix().apply { postRotate(degrees) }
+                Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true).also {
+                    if (it !== raw) raw.recycle()
+                }
+            }
+            cropAndCompressAvatar(rotated)
+        }
+    }
+
+    private fun cropAndCompressAvatar(bitmap: Bitmap): ByteArray {
+        val side = min(bitmap.width, bitmap.height).coerceAtLeast(1)
+        val startX = ((bitmap.width - side) / 2).coerceAtLeast(0)
+        val startY = ((bitmap.height - side) / 2).coerceAtLeast(0)
+        val square = Bitmap.createBitmap(bitmap, startX, startY, side, side)
+        if (square !== bitmap) bitmap.recycle()
+        val scaled = scaleDownIfNeeded(square, 384)
+        if (scaled !== square) square.recycle()
+        val bytes = compressJpegToTarget(scaled, 85_000)
+        scaled.recycle()
+        if (bytes.isEmpty()) error("Falha ao processar a foto de perfil.")
+        return bytes
     }
 
     fun shareTextExternally(context: Context, text: String): Result<Unit> = runCatching {

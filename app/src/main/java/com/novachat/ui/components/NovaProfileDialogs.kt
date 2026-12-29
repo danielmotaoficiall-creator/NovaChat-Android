@@ -88,6 +88,9 @@ fun EditProfileDialog(
     initialName: String,
     initialBio: String,
     initialAvatar: AvatarStyle,
+    isSaving: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onShowMessage: (String) -> Unit,
     onSave: (displayName: String, bio: String, newPhotoBytes: ByteArray?, removePhoto: Boolean) -> Unit
@@ -96,11 +99,12 @@ fun EditProfileDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var displayName by remember { mutableStateOf(initialName) }
-    var bio by remember { mutableStateOf(initialBio) }
+    var displayName by rememberSaveable { mutableStateOf(initialName) }
+    var bio by rememberSaveable { mutableStateOf(initialBio) }
     var stagedPhotoBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var removePhoto by remember { mutableStateOf(false) }
+    var removePhoto by rememberSaveable { mutableStateOf(false) }
     var processingPhoto by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
     var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     val previewPhotoBytes = when {
@@ -119,6 +123,8 @@ fun EditProfileDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
+            localError = null
+            onClearError()
             scope.launch {
                 processingPhoto = true
                 NovaMediaHelper.prepareAvatarPhoto(context, uri).fold(
@@ -126,7 +132,11 @@ fun EditProfileDialog(
                         stagedPhotoBytes = bytes
                         removePhoto = false
                     },
-                    onFailure = { onShowMessage(it.message ?: "Não foi possível usar esta foto.") }
+                    onFailure = {
+                        val msg = it.message ?: "Não foi possível usar esta foto."
+                        localError = msg
+                        onShowMessage(msg)
+                    }
                 )
                 processingPhoto = false
             }
@@ -140,21 +150,29 @@ fun EditProfileDialog(
         pendingCameraPath = null
         val file = path?.let { File(it) }
         if (success && file != null && file.exists() && file.length() > 0L) {
+            localError = null
+            onClearError()
             scope.launch {
                 processingPhoto = true
-                val uri = FileProvider.getUriForFile(context, NovaMediaHelper.authority(context), file)
-                NovaMediaHelper.prepareAvatarPhoto(context, uri).fold(
+                NovaMediaHelper.prepareAvatarPhotoFromFile(file).fold(
                     onSuccess = { bytes ->
                         stagedPhotoBytes = bytes
                         removePhoto = false
                     },
-                    onFailure = { onShowMessage(it.message ?: "Não foi possível usar a foto capturada.") }
+                    onFailure = {
+                        val msg = it.message ?: "Não foi possível usar a foto capturada."
+                        localError = msg
+                        onShowMessage(msg)
+                    }
                 )
                 runCatching { file.delete() }
                 processingPhoto = false
             }
         } else {
             runCatching { file?.delete() }
+            if (success) {
+                localError = "Não foi possível recuperar a foto capturada. Tente novamente."
+            }
         }
     }
 
@@ -164,7 +182,7 @@ fun EditProfileDialog(
             pendingCameraPath = file.absolutePath
             takePhotoLauncher.launch(uri)
         }.onFailure {
-            onShowMessage("Não foi possível abrir a câmera.")
+            localError = "Não foi possível abrir a câmera."
         }
     }
 
@@ -172,7 +190,7 @@ fun EditProfileDialog(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) openCameraForAvatar()
-        else onShowMessage("Permissão de câmera negada.")
+        else localError = "Permissão de câmera negada."
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -185,7 +203,10 @@ fun EditProfileDialog(
         cursorColor = colors.accent
     )
 
-    Dialog(onDismissRequest = onDismiss) {
+    val visibleError = localError ?: errorMessage
+    val busy = processingPhoto || isSaving
+
+    Dialog(onDismissRequest = { if (!isSaving) onDismiss() }) {
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = colors.surface1,
@@ -205,12 +226,14 @@ fun EditProfileDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Editar perfil", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                    Surface(
-                        modifier = Modifier.size(32.dp).clip(CircleShape).clickable { onDismiss() },
-                        color = colors.surface2
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = colors.text2, modifier = Modifier.size(16.dp))
+                    if (!isSaving) {
+                        Surface(
+                            modifier = Modifier.size(32.dp).clip(CircleShape).clickable { onDismiss() },
+                            color = colors.surface2
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = colors.text2, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
@@ -238,7 +261,7 @@ fun EditProfileDialog(
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !processingPhoto) {
+                            .clickable(enabled = !busy) {
                                 pickGalleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
                         color = colors.surface2,
@@ -257,7 +280,7 @@ fun EditProfileDialog(
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !processingPhoto) {
+                            .clickable(enabled = !busy) {
                                 val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                                 if (granted) openCameraForAvatar()
                                 else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -276,10 +299,12 @@ fun EditProfileDialog(
                     }
                 }
 
-                if (previewPhotoBytes != null) {
+                if (previewPhotoBytes != null && !isSaving) {
                     TextButton(onClick = {
                         stagedPhotoBytes = null
                         removePhoto = true
+                        localError = null
+                        onClearError()
                     }) {
                         Text("Remover foto do avatar", color = colors.coral, style = MaterialTheme.typography.labelMedium)
                     }
@@ -287,9 +312,14 @@ fun EditProfileDialog(
 
                 OutlinedTextField(
                     value = displayName,
-                    onValueChange = { displayName = it.take(40) },
+                    onValueChange = {
+                        displayName = it.take(40)
+                        localError = null
+                        onClearError()
+                    },
                     label = { Text("Nome de exibição") },
                     singleLine = true,
+                    enabled = !isSaving,
                     colors = fieldColors,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -297,24 +327,53 @@ fun EditProfileDialog(
 
                 OutlinedTextField(
                     value = bio,
-                    onValueChange = { bio = it.take(120) },
+                    onValueChange = {
+                        bio = it.take(120)
+                        localError = null
+                        onClearError()
+                    },
                     label = { Text("Recado / Bio") },
                     maxLines = 3,
+                    enabled = !isSaving,
                     colors = fieldColors,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                if (!visibleError.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.coralSoft,
+                        border = BorderStroke(1.dp, colors.coral.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = visibleError,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.coral,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
                 Button(
                     onClick = {
+                        localError = null
+                        onClearError()
                         onSave(displayName, bio, stagedPhotoBytes, removePhoto)
                     },
-                    enabled = displayName.trim().length >= 2 && !processingPhoto,
+                    enabled = displayName.trim().length >= 2 && !busy,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = Color.White),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Salvar perfil", fontWeight = FontWeight.SemiBold)
+                    if (isSaving) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Salvando...", fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Text("Salvar perfil", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

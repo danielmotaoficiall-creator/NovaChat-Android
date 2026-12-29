@@ -353,10 +353,21 @@ class NovaChatViewModelTest {
         vm.setUserPresence(UserPresence.ONLINE)
         assertEquals(UserPresence.ONLINE, vm.uiState.value.userPresence)
 
-        // 3. Avatar photo & profile edit
+        // 3. Avatar photo & profile edit (including inline error state + onDone callback)
+        vm.updateUserProfile("A", "Bio curta", null, false)
+        assertNotNull(vm.uiState.value.profileError)
+        vm.clearProfileError()
+        assertNull(vm.uiState.value.profileError)
+
+        var profileSavedCallback = false
         val fakeAvatar = byteArrayOf(9, 8, 7, 6)
-        vm.updateUserProfile("Ana Paula", "Designer Mobile", fakeAvatar, false)
+        vm.updateUserProfile("Ana Paula", "Designer Mobile", fakeAvatar, false) {
+            profileSavedCallback = true
+        }
         advanceUntilIdle()
+        assertTrue(profileSavedCallback)
+        assertTrue(!vm.uiState.value.profileSaving)
+        assertNull(vm.uiState.value.profileError)
         assertEquals("Ana Paula", vm.uiState.value.userName)
         assertEquals("Designer Mobile", vm.uiState.value.userBio)
         assertTrue(vm.uiState.value.userAvatar.photoBytes?.contentEquals(fakeAvatar) == true)

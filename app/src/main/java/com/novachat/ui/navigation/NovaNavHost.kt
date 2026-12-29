@@ -405,6 +405,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onOpenQr = { viewModel.setQrSheetOpen(true) },
                     onSelectPresence = viewModel::setUserPresence,
                     onUpdateProfile = viewModel::updateUserProfile,
+                    onClearProfileError = viewModel::clearProfileError,
                     onExportBackup = { uri, pass, onDone ->
                         viewModel.exportBackup(context, uri, pass, onDone)
                     },

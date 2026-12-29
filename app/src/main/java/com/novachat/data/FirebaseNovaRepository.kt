@@ -267,13 +267,23 @@ class FirebaseNovaRepository(
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
     override suspend fun updatePresence(uid: String, presence: UserPresence): Result<Unit> = runCatching {
-        db.collection("users").document(uid).update(
-            mapOf(
-                "presence" to presence.name,
-                "lastSeenAt" to System.currentTimeMillis(),
-                "email" to FieldValue.delete()
-            )
-        ).await()
+        val ref = db.collection("users").document(uid)
+        val now = System.currentTimeMillis()
+        try {
+            ref.update(
+                mapOf(
+                    "presence" to presence.name,
+                    "lastSeenAt" to now,
+                    "email" to FieldValue.delete()
+                )
+            ).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                ref.update(mapOf("presence" to presence.name, "lastSeenAt" to now)).await()
+            } else {
+                throw e
+            }
+        }
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
@@ -284,20 +294,39 @@ class FirebaseNovaRepository(
         avatarPhotoBytes: ByteArray?,
         removeAvatar: Boolean
     ): Result<Unit> = runCatching {
+        val ref = db.collection("users").document(uid)
         val cleanName = displayName.trim()
-        val updates = mutableMapOf<String, Any>(
+        val cleanBio = bio.trim()
+        val now = System.currentTimeMillis()
+
+        val baseUpdates = mutableMapOf<String, Any>(
             "displayName" to cleanName,
-            "bio" to bio.trim(),
-            "lastSeenAt" to System.currentTimeMillis(),
-            "email" to FieldValue.delete()
+            "bio" to cleanBio,
+            "lastSeenAt" to now
         )
+        val avatarUpdates = LinkedHashMap(baseUpdates)
         when {
-            removeAvatar -> updates["avatarPhoto"] = FieldValue.delete()
+            removeAvatar -> avatarUpdates["avatarPhoto"] = FieldValue.delete()
             avatarPhotoBytes != null && avatarPhotoBytes.isNotEmpty() -> {
-                updates["avatarPhoto"] = Blob.fromBytes(avatarPhotoBytes)
+                avatarUpdates["avatarPhoto"] = Blob.fromBytes(avatarPhotoBytes)
             }
         }
-        db.collection("users").document(uid).update(updates).await()
+        val fullUpdates = LinkedHashMap(avatarUpdates).apply {
+            put("email", FieldValue.delete())
+        }
+
+        try {
+            ref.update(fullUpdates).await()
+        } catch (e1: FirebaseFirestoreException) {
+            if (e1.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e1
+            try {
+                ref.update(avatarUpdates).await()
+            } catch (e2: FirebaseFirestoreException) {
+                if (e2.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e2
+                // Fallback for accounts whose remote rules do not yet allow avatarPhoto field
+                ref.update(baseUpdates).await()
+            }
+        }
         runCatching {
             auth.currentUser?.updateProfile(
                 UserProfileChangeRequest.Builder().setDisplayName(cleanName).build()

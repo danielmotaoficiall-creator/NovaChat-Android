@@ -13,6 +13,7 @@ import com.novachat.data.CallHistoryRecord
 import com.novachat.data.ConversationRecord
 import com.novachat.data.FirebaseNovaRepository
 import com.novachat.data.MessageRecord
+import com.novachat.data.NovaAvatarStore
 import com.novachat.data.NovaRepository
 import com.novachat.data.StatusRecord
 import com.novachat.data.UserProfile
@@ -123,6 +124,8 @@ data class NovaUiState(
     val pendingOpenChatId: String? = null,
     val backupBusy: Boolean = false,
     val lastBackupSummary: String? = null,
+    val profileSaving: Boolean = false,
+    val profileError: String? = null,
     val deleteAccountBusy: Boolean = false,
     val lightboxMedia: LightboxMedia? = null,
     val activeStoryIndex: Int? = null,
@@ -407,6 +410,7 @@ class NovaChatViewModel(
     val webRtcState: StateFlow<WebRtcUiState> = _webRtcState.asStateFlow()
 
     private val readStore: NovaReadStore? = appContext?.let { NovaReadStore(it) }
+    private val avatarStore: NovaAvatarStore? = appContext?.let { NovaAvatarStore(it) }
     private var sessionJobs: MutableList<Job> = mutableListOf()
     private var messagesJob: Job? = null
     private var snackbarJob: Job? = null
@@ -447,7 +451,16 @@ class NovaChatViewModel(
         sessionJobs += viewModelScope.launch {
             repository.observeCurrentUser(uid).collect { profile ->
                 if (profile != null) {
-                    _uiState.update { it.copy(currentUser = profile) }
+                    val cloudPhoto = profile.avatarPhotoBytes?.takeIf { it.isNotEmpty() }
+                    val resolvedProfile = if (cloudPhoto != null) {
+                        avatarStore?.save(uid, cloudPhoto)
+                        profile
+                    } else {
+                        val localPhoto = avatarStore?.load(uid)
+                            ?: _uiState.value.currentUser?.takeIf { it.uid == uid }?.avatarPhotoBytes
+                        if (localPhoto != null) profile.copy(avatarPhotoBytes = localPhoto) else profile
+                    }
+                    _uiState.update { it.copy(currentUser = resolvedProfile) }
                 }
             }
         }
@@ -865,6 +878,8 @@ class NovaChatViewModel(
     }
 
     fun signOut(onSignedOut: () -> Unit) {
+        val uid = _uiState.value.userUid
+        if (uid.isNotBlank()) avatarStore?.clear(uid)
         appContext?.let { NovaRealtimeService.stop(it) }
         cancelSessionListeners()
         repository.signOut()
@@ -885,10 +900,12 @@ class NovaChatViewModel(
             showSnackbar("Informe sua senha atual para excluir a conta.")
             return
         }
+        val uid = _uiState.value.userUid
         _uiState.update { it.copy(deleteAccountBusy = true) }
         viewModelScope.launch {
             repository.deleteAccount(password).fold(
                 onSuccess = {
+                    if (uid.isNotBlank()) avatarStore?.clear(uid)
                     appContext?.let { NovaRealtimeService.stop(it) }
                     cancelSessionListeners()
                     val preservedTheme = _uiState.value.themeMode
@@ -928,6 +945,10 @@ class NovaChatViewModel(
         setUserPresence(me.presence.next())
     }
 
+    fun clearProfileError() {
+        _uiState.update { it.copy(profileError = null) }
+    }
+
     fun updateUserProfile(
         displayName: String,
         bio: String,
@@ -935,14 +956,20 @@ class NovaChatViewModel(
         removeAvatar: Boolean = false,
         onDone: () -> Unit = {}
     ) {
-        val me = _uiState.value.currentUser ?: return
+        if (_uiState.value.profileSaving) return
+        val me = _uiState.value.currentUser
+        if (me == null) {
+            _uiState.update { it.copy(profileError = "Sessão ainda carregando. Tente novamente em instantes.") }
+            return
+        }
         val nameCheck = AuthValidator.validateDisplayName(displayName)
         if (nameCheck is ValidationResult.Invalid) {
-            showSnackbar(nameCheck.message)
+            _uiState.update { it.copy(profileError = nameCheck.message) }
             return
         }
         val cleanName = displayName.trim()
         val cleanBio = bio.trim().take(120)
+        _uiState.update { it.copy(profileSaving = true, profileError = null) }
         viewModelScope.launch {
             repository.updateProfile(
                 uid = me.uid,
@@ -952,13 +979,21 @@ class NovaChatViewModel(
                 removeAvatar = removeAvatar
             ).fold(
                 onSuccess = {
-                    _uiState.update { state ->
-                        val updatedPhoto = when {
-                            removeAvatar -> null
-                            avatarPhotoBytes != null -> avatarPhotoBytes
-                            else -> state.currentUser?.avatarPhotoBytes
+                    val updatedPhoto = when {
+                        removeAvatar -> {
+                            avatarStore?.clear(me.uid)
+                            null
                         }
+                        avatarPhotoBytes != null && avatarPhotoBytes.isNotEmpty() -> {
+                            avatarStore?.save(me.uid, avatarPhotoBytes)
+                            avatarPhotoBytes
+                        }
+                        else -> _uiState.value.currentUser?.avatarPhotoBytes
+                    }
+                    _uiState.update { state ->
                         state.copy(
+                            profileSaving = false,
+                            profileError = null,
                             currentUser = state.currentUser?.copy(
                                 displayName = cleanName,
                                 bio = cleanBio,
@@ -970,7 +1005,9 @@ class NovaChatViewModel(
                     showSnackbar("Perfil atualizado!")
                 },
                 onFailure = { err ->
-                    showSnackbar(err.message ?: "Não foi possível salvar o perfil.")
+                    val message = err.message ?: "Não foi possível salvar o perfil."
+                    _uiState.update { it.copy(profileSaving = false, profileError = message) }
+                    showSnackbar(message)
                 }
             )
         }
