@@ -84,6 +84,7 @@ fun ChatsScreen(
     onOpenSearch: () -> Unit,
     onOpenAddByHandle: () -> Unit,
     onOpenCreateGroup: () -> Unit,
+    onOpenJoinGroup: () -> Unit,
     onCycleTheme: () -> Unit,
     onSelectFilter: (String) -> Unit,
     onToggleShowArchived: (Boolean) -> Unit,
@@ -93,6 +94,7 @@ fun ChatsScreen(
     onMarkChatRead: (String) -> Unit
 ) {
     val colors = NovaTheme.colors
+    var showGroupMenu by remember { mutableStateOf(false) }
     val filters = listOf("Todas", "Não lidas", "Diretas", "Grupos")
     val baseChats = uiState.chats.filter { it.isArchived == uiState.showArchivedChats }
     val filteredChats = baseChats.filter { chat ->
@@ -168,13 +170,31 @@ fun ChatsScreen(
                         }
                     }
 
-                    com.novachat.ui.components.NovaFloatingCircleButton(
-                        icon = Icons.Rounded.GroupAdd,
-                        contentDescription = "Criar grupo",
-                        onClick = onOpenCreateGroup,
-                        size = 38.dp,
-                        tint = colors.text2
-                    )
+                    Box {
+                        com.novachat.ui.components.NovaFloatingCircleButton(
+                            icon = Icons.Rounded.GroupAdd,
+                            contentDescription = "Opções de grupo",
+                            onClick = { showGroupMenu = true },
+                            size = 38.dp,
+                            tint = colors.text2
+                        )
+                        NovaAnchoredMenu(
+                            expanded = showGroupMenu,
+                            onDismiss = { showGroupMenu = false },
+                            entries = listOf(
+                                NovaAnchoredMenuEntry(
+                                    label = "Criar novo grupo",
+                                    icon = Icons.Rounded.GroupAdd,
+                                    onClick = onOpenCreateGroup
+                                ),
+                                NovaAnchoredMenuEntry(
+                                    label = "Entrar com link do grupo",
+                                    icon = Icons.Outlined.PushPin,
+                                    onClick = onOpenJoinGroup
+                                )
+                            )
+                        )
+                    }
 
                     com.novachat.ui.components.NovaFloatingCircleButton(
                         icon = Icons.Rounded.Search,

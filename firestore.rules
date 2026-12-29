@@ -22,10 +22,10 @@ allow create:if a()&&h(n)&&d().uid==u();
 allow delete:if a()&&r().uid==u();
 }
 match /conversations/{c}{
-allow get:if a()&&(resource==null||i(r()));
+allow get:if a()&&(resource==null||i(r())||r().type=='GROUP');
 allow list:if i(r());
 allow create:if i(d())&&d().id==c&&d().participantIds.size()>=2;
-allow update:if i(r())&&(k(d(),r(),['lastMessageText','lastMessageSenderId','lastMessageAt','readBy','typingBy','pinnedMessageId','pinnedMessageText','pinnedMessageSender'])||(r().type=='GROUP'&&u() in r().adminIds));
+allow update:if (i(r())&&k(d(),r(),['lastMessageText','lastMessageSenderId','lastMessageAt','readBy','typingBy','pinnedMessageId','pinnedMessageText','pinnedMessageSender']))||(r().type=='GROUP'&&((i(r())&&u() in r().adminIds)||(i(r())&&!(u() in d().participantIds)&&d().participantIds.size()==r().participantIds.size()-1&&r().participantIds.hasAll(d().participantIds)&&d().adminIds==r().adminIds&&k(d(),r(),['participantIds','adminIds','lastMessageText','lastMessageSenderId','lastMessageAt']))||(a()&&!(u() in r().participantIds)&&u() in d().participantIds&&d().participantIds.size()==r().participantIds.size()+1&&d().participantIds.hasAll(r().participantIds)&&k(d().participantNames,r().participantNames,[u()])&&k(d().participantHandles,r().participantHandles,[u()])&&k(d(),r(),['participantIds','participantNames','participantHandles','lastMessageText','lastMessageSenderId','lastMessageAt']))));
 match /messages/{m}{
 allow read:if p(c);
 allow create:if p(c)&&d().id==m&&d().senderId==u()&&s(d().text,1,4000);
@@ -36,7 +36,13 @@ allow delete:if p(c)&&r().senderId==u();
 match /statuses/{n}{
 allow read:if a();
 allow create:if a()&&d().id==n&&d().authorUid==u()&&s(d().caption,1,280);
+allow update:if a()&&k(d(),r(),['viewers','viewerNames'])&&(('viewers' in r()&&k(d().viewers,r().viewers,[u()]))||(!('viewers' in r())&&d().viewers.keys().hasOnly([u()])))&&(('viewerNames' in r()&&k(d().viewerNames,r().viewerNames,[u()]))||(!('viewerNames' in r())&&d().viewerNames.keys().hasOnly([u()])));
 allow delete:if a()&&r().authorUid==u();
+match /chunks/{j}{
+allow read:if a();
+allow create:if a()&&d().authorUid==u();
+allow delete:if a()&&r().authorUid==u();
+}
 }
 match /calls/{n}{
 allow read:if i(r());

@@ -126,6 +126,20 @@ object NovaMediaHelper {
         }
     }
 
+    suspend fun prepareVideoFromFile(
+        context: Context,
+        file: File,
+        caption: String = ""
+    ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!file.exists() || file.length() <= 0L) {
+                error("Não foi possível ler o vídeo gravado.")
+            }
+            val uri = FileProvider.getUriForFile(context, authority(context), file)
+            prepareVideo(context, uri, caption).getOrThrow()
+        }
+    }
+
     suspend fun prepareVideo(
         context: Context,
         uri: Uri,

@@ -227,6 +227,16 @@ private fun EditorialStoryCard(
     modifier: Modifier = Modifier
 ) {
     val colors = NovaTheme.colors
+    val previewBytes = when (story.mediaType) {
+        com.novachat.model.StatusMediaType.IMAGE -> story.mediaBytes
+        com.novachat.model.StatusMediaType.VIDEO -> story.mediaThumbBytes
+        com.novachat.model.StatusMediaType.TEXT -> null
+    }
+    val previewBitmap = com.novachat.ui.components.rememberDecodedBitmap(
+        cacheKey = "st_card_${story.id}_${previewBytes?.size}",
+        bytes = previewBytes
+    )
+
     Box(
         modifier = modifier
             .height(220.dp)
@@ -234,14 +244,23 @@ private fun EditorialStoryCard(
             .border(1.5.dp, colors.accent, RoundedCornerShape(22.dp))
             .clickable { onClick() }
     ) {
-        EditorialArtCanvas(kind = story.art, modifier = Modifier.fillMaxSize())
+        if (previewBitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = previewBitmap,
+                contentDescription = story.caption,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            EditorialArtCanvas(kind = story.art, modifier = Modifier.fillMaxSize())
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Black.copy(alpha = 0.42f),
-                        0.45f to Color.Black.copy(alpha = 0.12f),
+                        0.45f to Color.Black.copy(alpha = 0.14f),
                         1f to Color.Black.copy(alpha = 0.84f)
                     )
                 )
@@ -255,30 +274,70 @@ private fun EditorialStoryCard(
         ) {
             AvatarBadge(avatar = story.avatar, size = 34.dp, cornerRadius = 17.dp)
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 34.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            com.novachat.ui.components.StatusStyledTextBox(
-                text = story.caption,
-                fontStyle = story.fontStyle,
-                textAlign = story.textAlign,
-                textSize = story.textSize,
-                textHighlight = story.textHighlight,
-                scaleFactor = 0.48f,
-                maxLines = 4
-            )
+        if (story.isMine) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.56f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "👁 ${story.viewers.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        } else if (story.mediaType == com.novachat.model.StatusMediaType.VIDEO) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.56f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "▶ ${com.novachat.media.NovaMediaHelper.formatDuration(story.mediaDurationMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
         }
+
+        if (story.mediaType == com.novachat.model.StatusMediaType.TEXT) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 34.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                com.novachat.ui.components.StatusStyledTextBox(
+                    text = story.caption,
+                    fontStyle = story.fontStyle,
+                    textAlign = story.textAlign,
+                    textSize = story.textSize,
+                    textHighlight = story.textHighlight,
+                    scaleFactor = 0.48f,
+                    maxLines = 4
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(12.dp)
         ) {
             Text(story.authorName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${story.timeLabel} · ${story.art.label}", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+            val subtitle = when (story.mediaType) {
+                com.novachat.model.StatusMediaType.IMAGE -> "${story.timeLabel} · Foto"
+                com.novachat.model.StatusMediaType.VIDEO -> "${story.timeLabel} · Vídeo"
+                com.novachat.model.StatusMediaType.TEXT -> "${story.timeLabel} · ${story.art.label}"
+            }
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
         }
     }
 }

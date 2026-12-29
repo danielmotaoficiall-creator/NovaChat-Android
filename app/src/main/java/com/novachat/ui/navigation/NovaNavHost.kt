@@ -236,6 +236,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onOpenSearch = { navController.navigate(NovaRoutes.GLOBAL_SEARCH) },
                     onOpenAddByHandle = { viewModel.setAddByHandleDialogOpen(true) },
                     onOpenCreateGroup = { viewModel.setCreateGroupDialogOpen(true) },
+                    onOpenJoinGroup = { viewModel.setJoinGroupDialogOpen(true) },
                     onCycleTheme = viewModel::cycleThemeMode,
                     onSelectFilter = viewModel::setChatFilter,
                     onToggleShowArchived = viewModel::setShowArchivedChats,
@@ -369,13 +370,25 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     },
                     onCopyInvite = { link ->
                         clipboard.setText(AnnotatedString(link))
-                        viewModel.showSnackbar("Identificador copiado: $link")
+                        viewModel.showSnackbar("Link de convite copiado!")
                     },
                     onOpenMemberChat = { memberUid ->
                         viewModel.startDirectChatWithUser(memberUid) {
                             navController.navigate(NovaRoutes.CHAT_DETAIL)
                         }
-                    }
+                    },
+                    onUpdateGroupInfo = viewModel::updateGroupInfo,
+                    onAddMembers = viewModel::addMembersToGroup,
+                    onRemoveMember = viewModel::removeMemberFromGroup,
+                    onToggleMemberAdmin = viewModel::toggleMemberAdmin,
+                    onLeaveGroup = { grpId ->
+                        viewModel.leaveGroup(grpId) {
+                            navController.navigate(NovaRoutes.CHATS) {
+                                popUpTo(NovaRoutes.CHATS) { inclusive = true }
+                            }
+                        }
+                    },
+                    onShowMessage = viewModel::showSnackbar
                 )
             }
 
@@ -532,6 +545,18 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             )
         }
 
+        if (uiState.joinGroupDialogOpen) {
+            com.novachat.ui.components.JoinGroupByLinkDialog(
+                isBusy = uiState.groupActionBusy,
+                onDismiss = { viewModel.setJoinGroupDialogOpen(false) },
+                onJoin = { code ->
+                    viewModel.joinGroupByInvite(code) {
+                        navController.navigate(NovaRoutes.CHAT_DETAIL)
+                    }
+                }
+            )
+        }
+
         if (uiState.publishStatusDialogOpen) {
             com.novachat.ui.components.StatusComposerOverlay(
                 isPublishing = uiState.statusPublishing,
@@ -573,10 +598,12 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             StoryViewerOverlay(
                 stories = uiState.stories,
                 activeIndex = storyIdx,
+                loadingMediaStatusId = uiState.loadingStatusMediaId,
                 onStep = viewModel::stepStory,
                 onClose = viewModel::closeStory,
                 onReply = viewModel::sendStoryReply,
-                onDelete = viewModel::deleteStatus
+                onDelete = viewModel::deleteStatus,
+                onDownloadStatusMedia = viewModel::downloadStatusMedia
             )
         }
 

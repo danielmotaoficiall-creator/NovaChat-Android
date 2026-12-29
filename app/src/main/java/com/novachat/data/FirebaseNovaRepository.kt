@@ -413,6 +413,192 @@ class FirebaseNovaRepository(
         convId
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
+    override suspend fun updateGroupInfo(
+        groupId: String,
+        title: String,
+        description: String,
+        avatarPhotoBytes: ByteArray?,
+        removeAvatar: Boolean
+    ): Result<Unit> = runCatching {
+        val cleanTitle = title.trim()
+        val cleanDesc = description.trim().take(220)
+        val updates = mutableMapOf<String, Any>(
+            "title" to cleanTitle,
+            "description" to cleanDesc
+        )
+        when {
+            removeAvatar -> updates["avatarPhoto"] = FieldValue.delete()
+            avatarPhotoBytes != null && avatarPhotoBytes.isNotEmpty() -> {
+                updates["avatarPhoto"] = Blob.fromBytes(avatarPhotoBytes)
+            }
+        }
+        db.collection("conversations").document(groupId).update(updates).await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun addGroupMembers(
+        groupId: String,
+        actorName: String,
+        newMembers: List<UserProfile>
+    ): Result<Unit> = runCatching {
+        if (newMembers.isEmpty()) return@runCatching
+        val ref = db.collection("conversations").document(groupId)
+        val now = System.currentTimeMillis()
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            @Suppress("UNCHECKED_CAST")
+            val currentIds = (snap.get("participantIds") as? List<String>)?.toMutableList() ?: mutableListOf()
+            @Suppress("UNCHECKED_CAST")
+            val currentNames = (snap.get("participantNames") as? Map<String, String>)?.toMutableMap() ?: mutableMapOf()
+            @Suppress("UNCHECKED_CAST")
+            val currentHandles = (snap.get("participantHandles") as? Map<String, String>)?.toMutableMap() ?: mutableMapOf()
+            val addedNames = mutableListOf<String>()
+            newMembers.forEach { member ->
+                if (member.uid !in currentIds) {
+                    currentIds.add(member.uid)
+                    addedNames.add(member.displayName)
+                }
+                currentNames[member.uid] = member.displayName
+                currentHandles[member.uid] = member.handle
+            }
+            if (addedNames.isEmpty()) return@runTransaction
+            val summary = if (addedNames.size == 1) {
+                "$actorName adicionou ${addedNames.first()}"
+            } else {
+                "$actorName adicionou ${addedNames.size} participantes"
+            }
+            tx.update(
+                ref,
+                mapOf(
+                    "participantIds" to currentIds,
+                    "participantNames" to currentNames,
+                    "participantHandles" to currentHandles,
+                    "lastMessageText" to summary.take(480),
+                    "lastMessageAt" to now
+                )
+            )
+        }.await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun removeGroupMember(
+        groupId: String,
+        targetUid: String,
+        targetName: String
+    ): Result<Unit> = runCatching {
+        val ref = db.collection("conversations").document(groupId)
+        val now = System.currentTimeMillis()
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            @Suppress("UNCHECKED_CAST")
+            val currentIds = (snap.get("participantIds") as? List<String>)?.filterNot { it == targetUid } ?: emptyList()
+            @Suppress("UNCHECKED_CAST")
+            val currentAdmins = (snap.get("adminIds") as? List<String>)?.filterNot { it == targetUid } ?: emptyList()
+            tx.update(
+                ref,
+                mapOf(
+                    "participantIds" to currentIds,
+                    "adminIds" to currentAdmins,
+                    "lastMessageText" to "$targetName foi removido do grupo",
+                    "lastMessageAt" to now
+                )
+            )
+        }.await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun setGroupMemberAdmin(
+        groupId: String,
+        targetUid: String,
+        makeAdmin: Boolean
+    ): Result<Unit> = runCatching {
+        val ref = db.collection("conversations").document(groupId)
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            @Suppress("UNCHECKED_CAST")
+            val currentAdmins = (snap.get("adminIds") as? List<String>)?.toMutableList() ?: mutableListOf()
+            if (makeAdmin) {
+                if (targetUid !in currentAdmins) currentAdmins.add(targetUid)
+            } else {
+                if (currentAdmins.size > 1) currentAdmins.remove(targetUid)
+            }
+            tx.update(ref, "adminIds", currentAdmins)
+        }.await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun leaveGroup(
+        groupId: String,
+        me: UserProfile
+    ): Result<Unit> = runCatching {
+        val ref = db.collection("conversations").document(groupId)
+        val now = System.currentTimeMillis()
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            @Suppress("UNCHECKED_CAST")
+            val remainingIds = (snap.get("participantIds") as? List<String>)?.filterNot { it == me.uid } ?: emptyList()
+            @Suppress("UNCHECKED_CAST")
+            var remainingAdmins = (snap.get("adminIds") as? List<String>)?.filterNot { it == me.uid } ?: emptyList()
+            // Never leave a non-empty group without an admin
+            if (remainingAdmins.isEmpty() && remainingIds.isNotEmpty()) {
+                remainingAdmins = listOf(remainingIds.first())
+            }
+            tx.update(
+                ref,
+                mapOf(
+                    "participantIds" to remainingIds,
+                    "adminIds" to remainingAdmins,
+                    "lastMessageText" to "${me.displayName} saiu do grupo",
+                    "lastMessageSenderId" to me.uid,
+                    "lastMessageAt" to now
+                )
+            )
+        }.await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun joinGroupByCode(
+        me: UserProfile,
+        rawCodeOrLink: String
+    ): Result<String> = runCatching {
+        val cleaned = rawCodeOrLink
+            .trim()
+            .substringAfterLast("/g/", missingDelimiterValue = rawCodeOrLink.trim())
+            .substringAfterLast("/", missingDelimiterValue = rawCodeOrLink.trim())
+            .trim()
+        if (!cleaned.startsWith("grp_") || cleaned.length < 12) {
+            error("Código ou link de grupo inválido. Cole o link completo copiado do grupo.")
+        }
+        val ref = db.collection("conversations").document(cleaned)
+        val now = System.currentTimeMillis()
+        val snap = ref.get().await()
+        if (!snap.exists() || snap.getString("type") != "GROUP") {
+            error("Grupo não encontrado. Verifique o link de convite.")
+        }
+        @Suppress("UNCHECKED_CAST")
+        val existingIds = (snap.get("participantIds") as? List<String>) ?: emptyList()
+        if (me.uid in existingIds) {
+            return@runCatching cleaned
+        }
+        @Suppress("UNCHECKED_CAST")
+        val names = (snap.get("participantNames") as? Map<String, String>)?.toMutableMap() ?: mutableMapOf()
+        @Suppress("UNCHECKED_CAST")
+        val handles = (snap.get("participantHandles") as? Map<String, String>)?.toMutableMap() ?: mutableMapOf()
+        names[me.uid] = me.displayName
+        handles[me.uid] = me.handle
+        ref.update(
+            mapOf(
+                "participantIds" to (existingIds + me.uid),
+                "participantNames" to names,
+                "participantHandles" to handles,
+                "lastMessageText" to "${me.displayName} entrou pelo convite",
+                "lastMessageSenderId" to me.uid,
+                "lastMessageAt" to now
+            )
+        ).await()
+        cleaned
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
     override suspend fun markConversationReadRemote(
         conversationId: String,
         uid: String,
@@ -752,32 +938,80 @@ class FirebaseNovaRepository(
         fontStyle: com.novachat.model.StatusFontStyle,
         textAlign: com.novachat.model.StatusTextAlign,
         textSize: com.novachat.model.StatusTextSize,
-        textHighlight: com.novachat.model.StatusTextHighlight
+        textHighlight: com.novachat.model.StatusTextHighlight,
+        mediaType: com.novachat.model.StatusMediaType,
+        mediaBytes: ByteArray?,
+        mediaThumbBytes: ByteArray?,
+        mediaMime: String?,
+        mediaDurationMs: Long
     ): Result<StatusRecord> = runCatching {
         val now = System.currentTimeMillis()
         val expiresAt = now + 24L * 60L * 60L * 1000L
         val id = "st_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        val cleanCaption = caption.trim()
-        val fullPayload = mapOf(
+        val fallbackCaption = when (mediaType) {
+            com.novachat.model.StatusMediaType.IMAGE -> "📷 Foto"
+            com.novachat.model.StatusMediaType.VIDEO -> "🎬 Vídeo"
+            com.novachat.model.StatusMediaType.TEXT -> ""
+        }
+        val cleanCaption = caption.trim().take(280).ifBlank { fallbackCaption }
+        val ref = db.collection("statuses").document(id)
+
+        var chunkCount = 0
+        if (mediaBytes != null && mediaBytes.size > NovaMediaHelper.MAX_INLINE_BYTES) {
+            if (mediaBytes.size.toLong() > NovaMediaHelper.MAX_MEDIA_UPLOAD_BYTES) {
+                error("O vídeo excede o limite atual de ${NovaMediaHelper.formatFileSize(NovaMediaHelper.MAX_MEDIA_UPLOAD_BYTES)}.")
+            }
+            val chunkSize = NovaMediaHelper.CHUNK_SIZE_BYTES
+            var offset = 0
+            var index = 0
+            val chunksCol = ref.collection("chunks")
+            while (offset < mediaBytes.size) {
+                val end = minOf(offset + chunkSize, mediaBytes.size)
+                val slice = mediaBytes.copyOfRange(offset, end)
+                chunksCol.document("c_$index").set(
+                    mapOf(
+                        "authorUid" to me.uid,
+                        "chunkIndex" to index,
+                        "chunkData" to Blob.fromBytes(slice)
+                    )
+                ).await()
+                offset = end
+                index++
+            }
+            chunkCount = index
+        }
+
+        val fullPayload = mutableMapOf<String, Any>(
             "id" to id,
             "authorUid" to me.uid,
             "authorName" to me.displayName,
             "authorHandle" to me.handle,
             "caption" to cleanCaption,
             "artKind" to artKind.name,
+            "mediaType" to mediaType.name,
+            "mediaChunkCount" to chunkCount,
+            "mediaDurationMs" to mediaDurationMs,
             "fontStyle" to fontStyle.name,
             "textAlign" to textAlign.name,
             "textSize" to textSize.name,
             "textHighlight" to textHighlight.name,
+            "viewers" to emptyMap<String, Long>(),
+            "viewerNames" to emptyMap<String, String>(),
             "createdAt" to now,
             "expiresAt" to expiresAt
         )
-        val ref = db.collection("statuses").document(id)
+        if (mediaBytes != null && mediaBytes.isNotEmpty() && chunkCount == 0) {
+            fullPayload["mediaData"] = Blob.fromBytes(mediaBytes)
+        }
+        if (mediaThumbBytes != null && mediaThumbBytes.isNotEmpty()) {
+            fullPayload["mediaThumb"] = Blob.fromBytes(mediaThumbBytes)
+        }
+        mediaMime?.takeIf { it.isNotBlank() }?.let { fullPayload["mediaMime"] = it.take(120) }
+
         try {
             ref.set(fullPayload).await()
         } catch (e: FirebaseFirestoreException) {
-            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                // Compatibility fallback for older strict schema rules
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && mediaType == com.novachat.model.StatusMediaType.TEXT) {
                 val legacyArt = if (artKind.name in setOf("SUNSET", "MOUNTAIN", "CITY", "LAKE", "STUDIO", "NIGHT")) {
                     artKind.name
                 } else {
@@ -805,17 +1039,68 @@ class FirebaseNovaRepository(
             authorHandle = me.handle,
             caption = cleanCaption,
             artKind = artKind,
+            mediaType = mediaType,
+            mediaBytes = if (chunkCount == 0) mediaBytes else null,
+            mediaThumbBytes = mediaThumbBytes,
+            mediaChunkCount = chunkCount,
+            mediaMime = mediaMime,
+            mediaDurationMs = mediaDurationMs,
             fontStyle = fontStyle,
             textAlign = textAlign,
             textSize = textSize,
             textHighlight = textHighlight,
+            viewers = emptyMap(),
+            viewerNames = emptyMap(),
             createdAt = now,
             expiresAt = expiresAt
         )
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
+    override suspend fun downloadStatusMedia(statusId: String, chunkCount: Int): Result<ByteArray> = runCatching {
+        val ref = db.collection("statuses").document(statusId)
+        if (chunkCount <= 0) {
+            val snap = ref.get().await()
+            val blob = snap.getBlob("mediaData") ?: error("Mídia do momento indisponível.")
+            return@runCatching blob.toBytes()
+        }
+        val out = ByteArrayOutputStream()
+        val chunksCol = ref.collection("chunks")
+        for (idx in 0 until chunkCount) {
+            val snap = chunksCol.document("c_$idx").get().await()
+            val blob = snap.getBlob("chunkData") ?: error("Parte do vídeo não encontrada.")
+            out.write(blob.toBytes())
+        }
+        out.toByteArray()
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun markStatusViewed(
+        statusId: String,
+        viewerUid: String,
+        viewerName: String
+    ): Result<Unit> = runCatching {
+        if (statusId.isBlank() || viewerUid.isBlank()) return@runCatching
+        val now = System.currentTimeMillis()
+        try {
+            db.collection("statuses").document(statusId).update(
+                mapOf(
+                    "viewers.$viewerUid" to now,
+                    "viewerNames.$viewerUid" to viewerName.trim().take(40)
+                )
+            ).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+        }
+        Unit
+    }
+
     override suspend fun deleteStatus(statusId: String): Result<Unit> = runCatching {
-        db.collection("statuses").document(statusId).delete().await()
+        val ref = db.collection("statuses").document(statusId)
+        val snap = runCatching { ref.get().await() }.getOrNull()
+        val chunkCount = snap?.getLong("mediaChunkCount")?.toInt() ?: 0
+        ref.delete().await()
+        for (idx in 0 until chunkCount) {
+            runCatching { ref.collection("chunks").document("c_$idx").delete().await() }
+        }
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
@@ -994,6 +1279,7 @@ class FirebaseNovaRepository(
             adminIds = adminIds,
             participantNames = names,
             participantHandles = handles,
+            avatarPhotoBytes = getBlob("avatarPhoto")?.toBytes(),
             lastMessageText = getString("lastMessageText") ?: "",
             lastMessageSenderId = getString("lastMessageSenderId") ?: "",
             lastMessageAt = getLong("lastMessageAt") ?: 0L,
@@ -1043,10 +1329,21 @@ class FirebaseNovaRepository(
         )
     }
 
+    @Suppress("UNCHECKED_CAST")
     private fun DocumentSnapshot.toStatusRecord(): StatusRecord? {
         val id = getString("id") ?: id
         val authorUid = getString("authorUid") ?: return null
         val caption = getString("caption") ?: return null
+        val viewers = (get("viewers") as? Map<*, *>)?.mapNotNull { (k, v) ->
+            val key = k as? String ?: return@mapNotNull null
+            val ts = (v as? Number)?.toLong() ?: return@mapNotNull null
+            key to ts
+        }?.toMap().orEmpty()
+        val viewerNames = (get("viewerNames") as? Map<*, *>)?.mapNotNull { (k, v) ->
+            val key = k as? String ?: return@mapNotNull null
+            val name = v as? String ?: return@mapNotNull null
+            key to name
+        }?.toMap().orEmpty()
         return StatusRecord(
             id = id,
             authorUid = authorUid,
@@ -1054,10 +1351,18 @@ class FirebaseNovaRepository(
             authorHandle = getString("authorHandle") ?: "usuario",
             caption = caption,
             artKind = ArtKind.fromRaw(getString("artKind")),
+            mediaType = com.novachat.model.StatusMediaType.fromRaw(getString("mediaType")),
+            mediaBytes = getBlob("mediaData")?.toBytes(),
+            mediaThumbBytes = getBlob("mediaThumb")?.toBytes(),
+            mediaChunkCount = getLong("mediaChunkCount")?.toInt() ?: 0,
+            mediaMime = getString("mediaMime"),
+            mediaDurationMs = getLong("mediaDurationMs") ?: 0L,
             fontStyle = com.novachat.model.StatusFontStyle.fromRaw(getString("fontStyle")),
             textAlign = com.novachat.model.StatusTextAlign.fromRaw(getString("textAlign")),
             textSize = com.novachat.model.StatusTextSize.fromRaw(getString("textSize")),
             textHighlight = com.novachat.model.StatusTextHighlight.fromRaw(getString("textHighlight")),
+            viewers = viewers,
+            viewerNames = viewerNames,
             createdAt = getLong("createdAt") ?: 0L,
             expiresAt = getLong("expiresAt") ?: 0L
         )

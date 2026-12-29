@@ -300,6 +300,26 @@ data class ContactPerson(
     val role: String
 )
 
+enum class StatusMediaType {
+    TEXT,
+    IMAGE,
+    VIDEO;
+
+    companion object {
+        fun fromRaw(raw: String?): StatusMediaType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: TEXT
+    }
+}
+
+@Immutable
+data class StoryViewerEntry(
+    val uid: String,
+    val name: String,
+    val avatar: AvatarStyle,
+    val timeLabel: String,
+    val viewedAtMs: Long
+)
+
 @Immutable
 data class StoryItem(
     val id: String,
@@ -309,13 +329,54 @@ data class StoryItem(
     val timeLabel: String,
     val caption: String,
     val art: ArtKind,
+    val mediaType: StatusMediaType = StatusMediaType.TEXT,
+    val mediaBytes: ByteArray? = null,
+    val mediaThumbBytes: ByteArray? = null,
+    val mediaChunkCount: Int = 0,
+    val mediaMime: String? = null,
+    val mediaDurationMs: Long = 0L,
     val fontStyle: StatusFontStyle = StatusFontStyle.MODERNA,
     val textAlign: StatusTextAlign = StatusTextAlign.CENTER,
     val textSize: StatusTextSize = StatusTextSize.MEDIUM,
     val textHighlight: StatusTextHighlight = StatusTextHighlight.NONE,
+    val viewers: List<StoryViewerEntry> = emptyList(),
     val isMine: Boolean = false,
     val seen: Boolean
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is StoryItem) return false
+        return id == other.id &&
+            authorUid == other.authorUid &&
+            authorName == other.authorName &&
+            avatar == other.avatar &&
+            timeLabel == other.timeLabel &&
+            caption == other.caption &&
+            art == other.art &&
+            mediaType == other.mediaType &&
+            mediaChunkCount == other.mediaChunkCount &&
+            mediaMime == other.mediaMime &&
+            mediaDurationMs == other.mediaDurationMs &&
+            fontStyle == other.fontStyle &&
+            textAlign == other.textAlign &&
+            textSize == other.textSize &&
+            textHighlight == other.textHighlight &&
+            viewers == other.viewers &&
+            isMine == other.isMine &&
+            seen == other.seen &&
+            (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
+            (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + caption.hashCode()
+        result = 31 * result + mediaType.hashCode()
+        result = 31 * result + viewers.size
+        result = 31 * result + seen.hashCode()
+        return result
+    }
+}
 
 @Immutable
 data class GroupMember(
@@ -333,6 +394,7 @@ data class GroupDetail(
     val avatar: AvatarStyle,
     val description: String,
     val inviteLink: String,
+    val isMeAdmin: Boolean = false,
     val members: List<GroupMember>
 )
 

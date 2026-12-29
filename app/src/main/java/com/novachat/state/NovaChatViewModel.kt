@@ -126,6 +126,7 @@ data class NovaUiState(
     val qrSheetOpen: Boolean = false,
     val addByHandleDialogOpen: Boolean = false,
     val createGroupDialogOpen: Boolean = false,
+    val joinGroupDialogOpen: Boolean = false,
     val publishStatusDialogOpen: Boolean = false,
     val activeCallId: String? = null,
     val activeCall: ActiveCallOverlay? = null,
@@ -135,8 +136,10 @@ data class NovaUiState(
     val lastBackupSummary: String? = null,
     val profileSaving: Boolean = false,
     val profileError: String? = null,
+    val groupActionBusy: Boolean = false,
     val statusPublishing: Boolean = false,
     val statusError: String? = null,
+    val loadingStatusMediaId: String? = null,
     val deleteAccountBusy: Boolean = false,
     val lightboxMedia: LightboxMedia? = null,
     val activeStoryIndex: Int? = null,
@@ -210,7 +213,7 @@ data class NovaUiState(
                     val avatar = if (!isGroup && otherUser != null) {
                         AvatarStyle(AuthValidator.initialsFrom(otherUser.displayName), otherUser.avatarStartHex, otherUser.avatarEndHex, otherUser.avatarPhotoBytes)
                     } else {
-                        AuthValidator.avatarFor(displayName, conv.id)
+                        AuthValidator.avatarFor(displayName, conv.id).copy(photoBytes = conv.avatarPhotoBytes)
                     }
 
                     val otherReadAt = conv.readBy
@@ -334,7 +337,7 @@ data class NovaUiState(
         get() {
             val conv = conversations.firstOrNull { it.id == activeGroupId && it.type == "GROUP" } ?: return null
             val members = conv.participantIds.map { pid ->
-                val user = allUsers.firstOrNull { it.uid == pid }
+                val user = if (pid == userUid) currentUser else allUsers.firstOrNull { it.uid == pid }
                 val name = when {
                     pid == userUid -> "${userName} (Você)"
                     user != null -> user.displayName
@@ -354,9 +357,10 @@ data class NovaUiState(
             return GroupDetail(
                 id = conv.id,
                 name = conv.title,
-                avatar = AuthValidator.avatarFor(conv.title, conv.id),
+                avatar = AuthValidator.avatarFor(conv.title, conv.id).copy(photoBytes = conv.avatarPhotoBytes),
                 description = conv.description.ifBlank { "Grupo privado no NovaChat." },
-                inviteLink = "novachat.app/g/${conv.id.takeLast(8)}",
+                inviteLink = "novachat.app/g/${conv.id}",
+                isMeAdmin = userUid in conv.adminIds,
                 members = members
             )
         }
@@ -367,6 +371,24 @@ data class NovaUiState(
             val avatar = user?.let {
                 AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, it.avatarPhotoBytes)
             } ?: AuthValidator.avatarFor(st.authorName, st.authorUid)
+            val viewerList = st.viewers
+                .filterKeys { it != st.authorUid }
+                .entries
+                .sortedByDescending { it.value }
+                .map { (vUid, ts) ->
+                    val vu = allUsers.firstOrNull { it.uid == vUid }
+                    val vName = vu?.displayName ?: st.viewerNames[vUid] ?: "Contato"
+                    val vAvatar = vu?.let {
+                        AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, it.avatarPhotoBytes)
+                    } ?: AuthValidator.avatarFor(vName, vUid)
+                    com.novachat.model.StoryViewerEntry(
+                        uid = vUid,
+                        name = vName,
+                        avatar = vAvatar,
+                        timeLabel = formatEpochTime(ts),
+                        viewedAtMs = ts
+                    )
+                }
             StoryItem(
                 id = st.id,
                 authorUid = st.authorUid,
@@ -375,10 +397,17 @@ data class NovaUiState(
                 timeLabel = formatEpochTime(st.createdAt),
                 caption = st.caption,
                 art = st.artKind,
+                mediaType = st.mediaType,
+                mediaBytes = st.mediaBytes,
+                mediaThumbBytes = st.mediaThumbBytes,
+                mediaChunkCount = st.mediaChunkCount,
+                mediaMime = st.mediaMime,
+                mediaDurationMs = st.mediaDurationMs,
                 fontStyle = st.fontStyle,
                 textAlign = st.textAlign,
                 textSize = st.textSize,
                 textHighlight = st.textHighlight,
+                viewers = viewerList,
                 isMine = st.authorUid == userUid,
                 seen = st.id in seenStatusIds
             )
@@ -1503,6 +1532,171 @@ class NovaChatViewModel(
 
     fun openGroup(groupId: String) = _uiState.update { it.copy(activeGroupId = groupId) }
 
+    fun setJoinGroupDialogOpen(open: Boolean) = _uiState.update { it.copy(joinGroupDialogOpen = open) }
+
+    fun updateGroupInfo(
+        groupId: String,
+        title: String,
+        description: String,
+        avatarPhotoBytes: ByteArray? = null,
+        removeAvatar: Boolean = false,
+        onDone: () -> Unit = {}
+    ) {
+        if (_uiState.value.groupActionBusy) return
+        val check = AuthValidator.validateGroupTitle(title)
+        if (check is ValidationResult.Invalid) {
+            showSnackbar(check.message)
+            return
+        }
+        _uiState.update { it.copy(groupActionBusy = true) }
+        viewModelScope.launch {
+            repository.updateGroupInfo(groupId, title, description, avatarPhotoBytes, removeAvatar).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    onDone()
+                    showSnackbar("Grupo atualizado!")
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar(err.message ?: "Não foi possível atualizar o grupo.")
+                }
+            )
+        }
+    }
+
+    fun addMembersToGroup(
+        groupId: String,
+        selectedUids: Set<String>,
+        rawHandle: String = "",
+        onDone: () -> Unit = {}
+    ) {
+        if (_uiState.value.groupActionBusy) return
+        val me = _uiState.value.currentUser ?: return
+        _uiState.update { it.copy(groupActionBusy = true) }
+        viewModelScope.launch {
+            val toAdd = _uiState.value.allUsers.filter { it.uid in selectedUids }.toMutableList()
+            val cleanHandle = AuthValidator.sanitizeHandle(rawHandle)
+            if (cleanHandle.isNotBlank()) {
+                val found = repository.findUserByHandle(cleanHandle).getOrNull()
+                if (found == null) {
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar("Nenhum usuário encontrado com @$cleanHandle.")
+                    return@launch
+                }
+                mergeKnownUsers(listOf(found))
+                if (toAdd.none { it.uid == found.uid }) {
+                    toAdd.add(found)
+                }
+            }
+            val conv = _uiState.value.conversations.firstOrNull { it.id == groupId }
+            val existingIds = conv?.participantIds?.toSet().orEmpty()
+            val fresh = toAdd.filter { it.uid !in existingIds }
+            if (fresh.isEmpty()) {
+                _uiState.update { it.copy(groupActionBusy = false) }
+                showSnackbar("Selecione novos contatos ou informe um @usuario.")
+                return@launch
+            }
+            repository.addGroupMembers(groupId, me.displayName, fresh).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    onDone()
+                    val label = if (fresh.size == 1) "${fresh.first().displayName} adicionado!" else "${fresh.size} membros adicionados!"
+                    showSnackbar(label)
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar(err.message ?: "Não foi possível adicionar membros.")
+                }
+            )
+        }
+    }
+
+    fun removeMemberFromGroup(groupId: String, targetUid: String, targetName: String) {
+        if (_uiState.value.groupActionBusy || targetUid == _uiState.value.userUid) return
+        _uiState.update { it.copy(groupActionBusy = true) }
+        viewModelScope.launch {
+            repository.removeGroupMember(groupId, targetUid, targetName).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar("$targetName foi removido do grupo")
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar(err.message ?: "Não foi possível remover o membro.")
+                }
+            )
+        }
+    }
+
+    fun toggleMemberAdmin(groupId: String, targetUid: String, targetName: String, currentlyAdmin: Boolean) {
+        if (_uiState.value.groupActionBusy) return
+        _uiState.update { it.copy(groupActionBusy = true) }
+        viewModelScope.launch {
+            repository.setGroupMemberAdmin(groupId, targetUid, makeAdmin = !currentlyAdmin).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar(
+                        if (!currentlyAdmin) "$targetName agora é administrador"
+                        else "$targetName deixou de ser administrador"
+                    )
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar(err.message ?: "Não foi possível alterar a permissão.")
+                }
+            )
+        }
+    }
+
+    fun leaveGroup(groupId: String, onLeft: () -> Unit) {
+        if (_uiState.value.groupActionBusy) return
+        val me = _uiState.value.currentUser ?: return
+        _uiState.update { it.copy(groupActionBusy = true) }
+        viewModelScope.launch {
+            repository.leaveGroup(groupId, me).fold(
+                onSuccess = {
+                    _uiState.update { s ->
+                        s.copy(
+                            groupActionBusy = false,
+                            activeGroupId = if (s.activeGroupId == groupId) "" else s.activeGroupId,
+                            activeChatId = if (s.activeChatId == groupId) "" else s.activeChatId
+                        )
+                    }
+                    onLeft()
+                    showSnackbar("Você saiu do grupo.")
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar(err.message ?: "Não foi possível sair do grupo.")
+                }
+            )
+        }
+    }
+
+    fun joinGroupByInvite(rawCodeOrLink: String, onJoined: () -> Unit) {
+        if (_uiState.value.groupActionBusy) return
+        val me = _uiState.value.currentUser ?: return
+        if (rawCodeOrLink.isBlank()) {
+            showSnackbar("Cole o link ou código do grupo.")
+            return
+        }
+        _uiState.update { it.copy(groupActionBusy = true) }
+        viewModelScope.launch {
+            repository.joinGroupByCode(me, rawCodeOrLink).fold(
+                onSuccess = { convId ->
+                    _uiState.update { it.copy(groupActionBusy = false, joinGroupDialogOpen = false) }
+                    openConversation(convId)
+                    onJoined()
+                    showSnackbar("Você entrou no grupo!")
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(groupActionBusy = false) }
+                    showSnackbar(err.message ?: "Não foi possível entrar no grupo.")
+                }
+            )
+        }
+    }
+
     fun toggleGroupMute(groupId: String) {
         val muted = groupId in _uiState.value.mutedChatIds
         setConversationMuted(
@@ -2034,7 +2228,12 @@ class NovaChatViewModel(
         fontStyle: com.novachat.model.StatusFontStyle = com.novachat.model.StatusFontStyle.MODERNA,
         textAlign: com.novachat.model.StatusTextAlign = com.novachat.model.StatusTextAlign.CENTER,
         textSize: com.novachat.model.StatusTextSize = com.novachat.model.StatusTextSize.MEDIUM,
-        textHighlight: com.novachat.model.StatusTextHighlight = com.novachat.model.StatusTextHighlight.NONE
+        textHighlight: com.novachat.model.StatusTextHighlight = com.novachat.model.StatusTextHighlight.NONE,
+        mediaType: com.novachat.model.StatusMediaType = com.novachat.model.StatusMediaType.TEXT,
+        mediaBytes: ByteArray? = null,
+        mediaThumbBytes: ByteArray? = null,
+        mediaMime: String? = null,
+        mediaDurationMs: Long = 0L
     ) {
         if (_uiState.value.statusPublishing) return
         val me = _uiState.value.currentUser
@@ -2042,10 +2241,21 @@ class NovaChatViewModel(
             _uiState.update { it.copy(statusError = "Sessão carregando. Tente novamente em instantes.") }
             return
         }
-        val check = AuthValidator.validateStatusCaption(caption)
-        if (check is ValidationResult.Invalid) {
-            _uiState.update { it.copy(statusError = check.message) }
-            return
+        if (mediaType == com.novachat.model.StatusMediaType.TEXT) {
+            val check = AuthValidator.validateStatusCaption(caption)
+            if (check is ValidationResult.Invalid) {
+                _uiState.update { it.copy(statusError = check.message) }
+                return
+            }
+        } else {
+            if (mediaBytes == null || mediaBytes.isEmpty()) {
+                _uiState.update { it.copy(statusError = "Selecione uma foto ou vídeo antes de publicar.") }
+                return
+            }
+            if (caption.trim().length > 280) {
+                _uiState.update { it.copy(statusError = "A legenda pode ter no máximo 280 caracteres.") }
+                return
+            }
         }
         _uiState.update { it.copy(statusPublishing = true, statusError = null) }
         viewModelScope.launch {
@@ -2056,7 +2266,12 @@ class NovaChatViewModel(
                 fontStyle = fontStyle,
                 textAlign = textAlign,
                 textSize = textSize,
-                textHighlight = textHighlight
+                textHighlight = textHighlight,
+                mediaType = mediaType,
+                mediaBytes = mediaBytes,
+                mediaThumbBytes = mediaThumbBytes,
+                mediaMime = mediaMime,
+                mediaDurationMs = mediaDurationMs
             ).fold(
                 onSuccess = { created ->
                     _uiState.update { state ->
@@ -2069,12 +2284,35 @@ class NovaChatViewModel(
                             statusRecords = merged
                         )
                     }
-                    showSnackbar("Momento publicado para seus contatos!")
+                    val kindMsg = when (mediaType) {
+                        com.novachat.model.StatusMediaType.IMAGE -> "Foto publicada no seu Status!"
+                        com.novachat.model.StatusMediaType.VIDEO -> "Vídeo publicado no seu Status!"
+                        com.novachat.model.StatusMediaType.TEXT -> "Momento publicado para seus contatos!"
+                    }
+                    showSnackbar(kindMsg)
                 },
                 onFailure = { err ->
                     val msg = err.message ?: "Não foi possível publicar o momento."
                     _uiState.update { it.copy(statusPublishing = false, statusError = msg) }
                     showSnackbar(msg)
+                }
+            )
+        }
+    }
+
+    fun downloadStatusMedia(statusId: String, chunkCount: Int, onResult: (ByteArray) -> Unit) {
+        if (statusId.isBlank()) return
+        if (_uiState.value.loadingStatusMediaId == statusId) return
+        _uiState.update { it.copy(loadingStatusMediaId = statusId) }
+        viewModelScope.launch {
+            repository.downloadStatusMedia(statusId, chunkCount).fold(
+                onSuccess = { bytes ->
+                    _uiState.update { it.copy(loadingStatusMediaId = null) }
+                    onResult(bytes)
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(loadingStatusMediaId = null) }
+                    showSnackbar(err.message ?: "Não foi possível carregar o vídeo.")
                 }
             )
         }
@@ -2093,13 +2331,31 @@ class NovaChatViewModel(
     }
 
     fun openStory(index: Int) {
-        val list = _uiState.value.stories
-        val target = list.getOrNull(index) ?: return
-        _uiState.update {
-            it.copy(
+        val state = _uiState.value
+        val target = state.stories.getOrNull(index) ?: return
+        val me = state.currentUser
+        _uiState.update { s ->
+            val updatedRecords = if (me != null && !target.isMine && me.uid !in (s.statusRecords.firstOrNull { it.id == target.id }?.viewers ?: emptyMap())) {
+                val now = System.currentTimeMillis()
+                s.statusRecords.map { rec ->
+                    if (rec.id != target.id) rec else rec.copy(
+                        viewers = rec.viewers + (me.uid to now),
+                        viewerNames = rec.viewerNames + (me.uid to me.displayName)
+                    )
+                }
+            } else {
+                s.statusRecords
+            }
+            s.copy(
                 activeStoryIndex = index,
-                seenStatusIds = it.seenStatusIds + target.id
+                seenStatusIds = s.seenStatusIds + target.id,
+                statusRecords = updatedRecords
             )
+        }
+        if (me != null && !target.isMine) {
+            viewModelScope.launch {
+                repository.markStatusViewed(target.id, me.uid, me.displayName)
+            }
         }
     }
 
@@ -2112,24 +2368,45 @@ class NovaChatViewModel(
     fun closeStory() = _uiState.update { it.copy(activeStoryIndex = null) }
 
     fun sendStoryReply(reply: String) {
+        val clean = reply.trim()
+        if (clean.isEmpty()) return
         val idx = _uiState.value.activeStoryIndex ?: return
         val stRecord = _uiState.value.statusRecords.getOrNull(idx) ?: return
         val me = _uiState.value.currentUser ?: return
-        val other = _uiState.value.allUsers.firstOrNull { it.uid == stRecord.authorUid }
         closeStory()
-        if (other == null || other.uid == me.uid) {
-            showSnackbar("Resposta registrada")
+        if (stRecord.authorUid == me.uid) {
+            showSnackbar("Você não pode responder ao seu próprio status.")
             return
         }
         viewModelScope.launch {
+            val other = _uiState.value.allUsers.firstOrNull { it.uid == stRecord.authorUid }
+                ?: repository.fetchUsersByIds(setOf(stRecord.authorUid)).firstOrNull()?.also {
+                    mergeKnownUsers(listOf(it))
+                }
+            if (other == null) {
+                showSnackbar("Não foi possível localizar o contato para responder.")
+                return@launch
+            }
+            if (other.uid in _uiState.value.blockedUserIds) {
+                showSnackbar("Desbloqueie ${other.displayName} para responder ao status.")
+                return@launch
+            }
             repository.getOrCreateDirectConversation(me, other).onSuccess { convId ->
+                val snippet = stRecord.caption.take(40)
+                val body = if (clean.length <= 4) {
+                    "Reagiu $clean ao seu status \"$snippet\""
+                } else {
+                    "Resposta ao status \"$snippet\": $clean"
+                }
                 repository.sendMessage(
                     conversationId = convId,
                     me = me,
-                    text = "Resposta ao seu momento: ${reply.trim()}",
+                    text = body,
                     replyTo = null
                 )
-                showSnackbar("Resposta enviada para ${other.displayName}")
+                showSnackbar("Enviado para ${other.displayName}")
+            }.onFailure { err ->
+                showSnackbar(err.message ?: "Não foi possível enviar a resposta.")
             }
         }
     }

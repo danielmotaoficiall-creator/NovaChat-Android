@@ -565,6 +565,140 @@ class NovaChatViewModelTest {
         assertEquals(countBeforeBlockedSend + 1, vm.uiState.value.activeMessages.size)
         assertEquals(carla.uid, vm.uiState.value.allUsers.first { it.uid == carla.uid }.uid)
     }
+
+    @Test
+    fun packTwoMediaStatusViewersAndGroupManagementWorkEndToEnd() = runTest {
+        val repo = FakeNovaRepository()
+        val bruno = repo.signUp("Bruno Lima", "bruno_l", "bruno@novachat.dev", "NovaChat2026").getOrThrow()
+        val carla = repo.signUp("Carla Dias", "carla_d", "carla@novachat.dev", "NovaChat2026").getOrThrow()
+        val diego = repo.signUp("Diego Alves", "diego_a", "diego@novachat.dev", "NovaChat2026").getOrThrow()
+        repo.signOut()
+
+        val vm = NovaChatViewModel(repo)
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        // 1. Publish photo status and video status
+        val photoBytes = byteArrayOf(10, 20, 30, 40)
+        vm.publishStatus(
+            caption = "Foto do pôr do sol",
+            artKind = ArtKind.STUDIO,
+            mediaType = com.novachat.model.StatusMediaType.IMAGE,
+            mediaBytes = photoBytes,
+            mediaMime = "image/jpeg"
+        )
+        advanceUntilIdle()
+
+        val videoBytes = byteArrayOf(1, 2, 3, 4, 5, 6)
+        val thumbBytes = byteArrayOf(7, 8, 9)
+        vm.publishStatus(
+            caption = "Clipe curto",
+            artKind = ArtKind.AURORA,
+            mediaType = com.novachat.model.StatusMediaType.VIDEO,
+            mediaBytes = videoBytes,
+            mediaThumbBytes = thumbBytes,
+            mediaMime = "video/mp4",
+            mediaDurationMs = 12_000L
+        )
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.stories.size)
+        val videoStory = vm.uiState.value.stories.first { it.mediaType == com.novachat.model.StatusMediaType.VIDEO }
+        val photoStory = vm.uiState.value.stories.first { it.mediaType == com.novachat.model.StatusMediaType.IMAGE }
+        assertTrue(photoStory.mediaBytes?.contentEquals(photoBytes) == true)
+        assertEquals(12_000L, videoStory.mediaDurationMs)
+
+        // 2. Peer views Ana's photo status -> viewers list updates
+        repo.markStatusViewed(photoStory.id, bruno.uid, bruno.displayName)
+        advanceUntilIdle()
+        val refreshedPhoto = vm.uiState.value.stories.first { it.id == photoStory.id }
+        assertEquals(1, refreshedPhoto.viewers.size)
+        assertEquals(bruno.uid, refreshedPhoto.viewers.first().uid)
+        assertEquals("Bruno Lima", refreshedPhoto.viewers.first().name)
+
+        // 3. Peer publishes a status -> Ana opens it (marks viewed) & sends quick reaction reply
+        val brunoStatus = repo.publishStatus(
+            me = bruno,
+            caption = "Status do Bruno",
+            artKind = ArtKind.AURORA
+        ).getOrThrow()
+        advanceUntilIdle()
+        val brunoIdx = vm.uiState.value.stories.indexOfFirst { it.id == brunoStatus.id }
+        assertTrue(brunoIdx >= 0)
+        vm.openStory(brunoIdx)
+        advanceUntilIdle()
+        val openedBrunoStatus = vm.uiState.value.stories.first { it.id == brunoStatus.id }
+        assertTrue(openedBrunoStatus.viewers.any { it.uid == repo.anaProfile.uid })
+
+        vm.sendStoryReply("🔥")
+        advanceUntilIdle()
+        val directId = AuthValidator.directConversationId(repo.anaProfile.uid, bruno.uid)
+        assertTrue(repo.fetchMessagesForBackup(directId).any { it.text.contains("🔥") })
+
+        // 4. Create group, edit name/description/photo, add member by @handle, promote/demote admin, remove member
+        var groupCreated = false
+        vm.createGroup("Time Alpha", "Sprint inicial", setOf(bruno.uid)) {
+            groupCreated = true
+        }
+        advanceUntilIdle()
+        assertTrue(groupCreated)
+        val createdGroupId = vm.uiState.value.activeChatId
+        assertTrue(createdGroupId.startsWith("grp_"))
+        vm.openGroup(createdGroupId)
+        assertTrue(vm.uiState.value.activeGroup?.isMeAdmin == true)
+
+        var editDone = false
+        val groupPhoto = byteArrayOf(55, 66, 77)
+        vm.updateGroupInfo(createdGroupId, "Time Alpha Pro", "Nova descrição", groupPhoto, false) {
+            editDone = true
+        }
+        advanceUntilIdle()
+        assertTrue(editDone)
+        assertEquals("Time Alpha Pro", vm.uiState.value.activeGroup?.name)
+        assertEquals("Nova descrição", vm.uiState.value.activeGroup?.description)
+        assertTrue(vm.uiState.value.activeGroup?.avatar?.photoBytes?.contentEquals(groupPhoto) == true)
+
+        var addedDone = false
+        vm.addMembersToGroup(createdGroupId, setOf(carla.uid), "@diego_a") { addedDone = true }
+        advanceUntilIdle()
+        assertTrue(addedDone)
+        assertEquals(4, vm.uiState.value.activeGroup?.members?.size)
+
+        // Promote Bruno to admin (currentlyAdmin = false), then demote Bruno (currentlyAdmin = true)
+        vm.toggleMemberAdmin(createdGroupId, bruno.uid, bruno.displayName, currentlyAdmin = false)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.activeGroup?.members?.first { it.id == bruno.uid }?.isAdmin == true)
+
+        vm.toggleMemberAdmin(createdGroupId, bruno.uid, bruno.displayName, currentlyAdmin = true)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.activeGroup?.members?.first { it.id == bruno.uid }?.isAdmin == true)
+
+        // Remove Diego
+        vm.removeMemberFromGroup(createdGroupId, diego.uid, diego.displayName)
+        advanceUntilIdle()
+        assertEquals(3, vm.uiState.value.activeGroup?.members?.size)
+        assertFalse(vm.uiState.value.activeGroup?.members?.any { it.id == diego.uid } == true)
+
+        // 5. Ana (sole remaining admin) leaves group -> next member is auto-promoted, Ana no longer sees group
+        var leftGroup = false
+        vm.leaveGroup(createdGroupId) { leftGroup = true }
+        advanceUntilIdle()
+        assertTrue(leftGroup)
+        assertFalse(vm.uiState.value.chats.any { it.id == createdGroupId })
+        val rawGroupAfterLeave = repo.findConversationRaw(createdGroupId)
+        assertNotNull(rawGroupAfterLeave)
+        assertTrue(rawGroupAfterLeave!!.adminIds.isNotEmpty())
+        assertFalse(repo.anaProfile.uid in rawGroupAfterLeave.participantIds)
+
+        // 6. Ana rejoins the group via invite link
+        var rejoined = false
+        vm.joinGroupByInvite("https://novachat.app/g/$createdGroupId") { rejoined = true }
+        advanceUntilIdle()
+        assertTrue(rejoined)
+        assertEquals(createdGroupId, vm.uiState.value.activeChatId)
+        assertTrue(vm.uiState.value.chats.any { it.id == createdGroupId })
+    }
 }
 
 private class FakeNovaRepository : NovaRepository {
@@ -726,6 +860,106 @@ private class FakeNovaRepository : NovaRepository {
         return Result.success(id)
     }
 
+    fun findConversationRaw(conversationId: String): ConversationRecord? =
+        convsFlow.value.firstOrNull { it.id == conversationId }
+
+    override suspend fun updateGroupInfo(
+        groupId: String,
+        title: String,
+        description: String,
+        avatarPhotoBytes: ByteArray?,
+        removeAvatar: Boolean
+    ): Result<Unit> {
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != groupId) c else c.copy(
+                title = title.trim(),
+                description = description.trim(),
+                avatarPhotoBytes = when {
+                    removeAvatar -> null
+                    avatarPhotoBytes != null -> avatarPhotoBytes
+                    else -> c.avatarPhotoBytes
+                }
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun addGroupMembers(
+        groupId: String,
+        actorName: String,
+        newMembers: List<UserProfile>
+    ): Result<Unit> {
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != groupId) c else {
+                val ids = (c.participantIds + newMembers.map { it.uid }).distinct()
+                val names = c.participantNames.toMutableMap().apply {
+                    newMembers.forEach { put(it.uid, it.displayName) }
+                }
+                val handles = c.participantHandles.toMutableMap().apply {
+                    newMembers.forEach { put(it.uid, it.handle) }
+                }
+                c.copy(
+                    participantIds = ids,
+                    participantNames = names,
+                    participantHandles = handles,
+                    lastMessageText = "$actorName adicionou ${newMembers.size} membro(s)"
+                )
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun removeGroupMember(
+        groupId: String,
+        targetUid: String,
+        targetName: String
+    ): Result<Unit> {
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != groupId) c else {
+                val nextIds = c.participantIds.filterNot { it == targetUid }
+                val nextAdmins = c.adminIds.filterNot { it == targetUid }.let { admins ->
+                    if (admins.isEmpty() && nextIds.isNotEmpty()) listOf(nextIds.first()) else admins
+                }
+                c.copy(
+                    participantIds = nextIds,
+                    adminIds = nextAdmins,
+                    participantNames = c.participantNames - targetUid,
+                    participantHandles = c.participantHandles - targetUid
+                )
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun setGroupMemberAdmin(
+        groupId: String,
+        targetUid: String,
+        makeAdmin: Boolean
+    ): Result<Unit> {
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != groupId) c else {
+                val nextAdmins = if (makeAdmin) {
+                    (c.adminIds + targetUid).distinct()
+                } else {
+                    c.adminIds.filterNot { it == targetUid }
+                }
+                c.copy(adminIds = nextAdmins)
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun leaveGroup(groupId: String, me: UserProfile): Result<Unit> =
+        removeGroupMember(groupId, me.uid, me.displayName)
+
+    override suspend fun joinGroupByCode(me: UserProfile, rawCodeOrLink: String): Result<String> {
+        val code = rawCodeOrLink.trim().substringAfterLast("/").trim()
+        val found = convsFlow.value.firstOrNull { it.id == code && it.type == "GROUP" }
+            ?: return Result.failure(IllegalStateException("Grupo não encontrado."))
+        addGroupMembers(found.id, me.displayName, listOf(me))
+        return Result.success(found.id)
+    }
+
     override suspend fun markConversationReadRemote(conversationId: String, uid: String, timestampMs: Long): Result<Unit> {
         convsFlow.value = convsFlow.value.map { c ->
             if (c.id != conversationId) c else c.copy(readBy = c.readBy + (uid to timestampMs))
@@ -871,7 +1105,12 @@ private class FakeNovaRepository : NovaRepository {
         fontStyle: com.novachat.model.StatusFontStyle,
         textAlign: com.novachat.model.StatusTextAlign,
         textSize: com.novachat.model.StatusTextSize,
-        textHighlight: com.novachat.model.StatusTextHighlight
+        textHighlight: com.novachat.model.StatusTextHighlight,
+        mediaType: com.novachat.model.StatusMediaType,
+        mediaBytes: ByteArray?,
+        mediaThumbBytes: ByteArray?,
+        mediaMime: String?,
+        mediaDurationMs: Long
     ): Result<StatusRecord> {
         val record = StatusRecord(
             id = "st_${statusesFlow.value.size + 1}",
@@ -880,6 +1119,12 @@ private class FakeNovaRepository : NovaRepository {
             authorHandle = me.handle,
             caption = caption.trim(),
             artKind = artKind,
+            mediaType = mediaType,
+            mediaBytes = mediaBytes,
+            mediaThumbBytes = mediaThumbBytes,
+            mediaChunkCount = if (mediaType == com.novachat.model.StatusMediaType.VIDEO && mediaBytes != null) 1 else 0,
+            mediaMime = mediaMime,
+            mediaDurationMs = mediaDurationMs,
             fontStyle = fontStyle,
             textAlign = textAlign,
             textSize = textSize,
@@ -889,6 +1134,22 @@ private class FakeNovaRepository : NovaRepository {
         )
         statusesFlow.value = listOf(record) + statusesFlow.value
         return Result.success(record)
+    }
+
+    override suspend fun downloadStatusMedia(statusId: String, chunkCount: Int): Result<ByteArray> {
+        val bytes = statusesFlow.value.firstOrNull { it.id == statusId }?.mediaBytes
+            ?: return Result.failure(IllegalStateException("Mídia do status não encontrada."))
+        return Result.success(bytes)
+    }
+
+    override suspend fun markStatusViewed(statusId: String, viewerUid: String, viewerName: String): Result<Unit> {
+        statusesFlow.value = statusesFlow.value.map { s ->
+            if (s.id != statusId) s else s.copy(
+                viewers = s.viewers + (viewerUid to System.currentTimeMillis()),
+                viewerNames = s.viewerNames + (viewerUid to viewerName)
+            )
+        }
+        return Result.success(Unit)
     }
 
     override suspend fun deleteStatus(statusId: String): Result<Unit> {

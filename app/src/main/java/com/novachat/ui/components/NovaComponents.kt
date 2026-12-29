@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -785,33 +786,126 @@ fun CallOverlayView(
 fun StoryViewerOverlay(
     stories: List<StoryItem>,
     activeIndex: Int,
+    loadingMediaStatusId: String? = null,
     onStep: (Int) -> Unit,
     onClose: () -> Unit,
     onReply: (String) -> Unit,
-    onDelete: (String) -> Unit = {}
+    onDelete: (String) -> Unit = {},
+    onDownloadStatusMedia: (statusId: String, chunkCount: Int, onResult: (ByteArray) -> Unit) -> Unit = { _, _, _ -> }
 ) {
     val story = stories.getOrNull(activeIndex) ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
     var replyText by remember(activeIndex) { mutableStateOf("") }
+    var showViewersSheet by remember(activeIndex) { mutableStateOf(false) }
+    var videoFilePath by remember(story.id) { mutableStateOf<String?>(null) }
+
+    // Prepare video file for inline playback when viewing a VIDEO story
+    androidx.compose.runtime.LaunchedEffect(story.id, story.mediaType) {
+        if (story.mediaType == com.novachat.model.StatusMediaType.VIDEO) {
+            val cached = com.novachat.media.NovaMediaHelper.getCachedFile(
+                context, "st_${story.id}", "status_${story.id}.mp4", story.mediaMime ?: "video/mp4"
+            )
+            if (cached != null) {
+                videoFilePath = cached.absolutePath
+            } else {
+                val inlineBytes = story.mediaBytes
+                if (inlineBytes != null && inlineBytes.isNotEmpty()) {
+                    val file = com.novachat.media.NovaMediaHelper.cacheFile(
+                        context, "st_${story.id}", "status_${story.id}.mp4", story.mediaMime ?: "video/mp4", inlineBytes
+                    )
+                    videoFilePath = file.absolutePath
+                } else {
+                    onDownloadStatusMedia(story.id, story.mediaChunkCount) { downloaded ->
+                        val file = com.novachat.media.NovaMediaHelper.cacheFile(
+                            context, "st_${story.id}", "status_${story.id}.mp4", story.mediaMime ?: "video/mp4", downloaded
+                        )
+                        videoFilePath = file.absolutePath
+                    }
+                }
+            }
+        } else {
+            videoFilePath = null
+        }
+    }
+
+    val mediaBitmap = rememberDecodedBitmap(
+        cacheKey = "story_view_${story.id}_${story.mediaBytes?.size}_${story.mediaThumbBytes?.size}",
+        bytes = when (story.mediaType) {
+            com.novachat.model.StatusMediaType.IMAGE -> story.mediaBytes
+            com.novachat.model.StatusMediaType.VIDEO -> story.mediaThumbBytes
+            com.novachat.model.StatusMediaType.TEXT -> null
+        }
+    )
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        EditorialArtCanvas(kind = story.art, modifier = Modifier.fillMaxSize())
+        when (story.mediaType) {
+            com.novachat.model.StatusMediaType.TEXT -> {
+                EditorialArtCanvas(kind = story.art, modifier = Modifier.fillMaxSize())
+            }
+            com.novachat.model.StatusMediaType.IMAGE -> {
+                if (mediaBitmap != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = mediaBitmap,
+                        contentDescription = story.caption,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    EditorialArtCanvas(kind = story.art, modifier = Modifier.fillMaxSize())
+                }
+            }
+            com.novachat.model.StatusMediaType.VIDEO -> {
+                val path = videoFilePath
+                if (path != null) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            android.widget.VideoView(ctx).apply {
+                                setVideoPath(path)
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    start()
+                                }
+                            }
+                        },
+                        update = { vv ->
+                            if (!vv.isPlaying) {
+                                runCatching { vv.start() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (mediaBitmap != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = mediaBitmap,
+                        contentDescription = story.caption,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    EditorialArtCanvas(kind = story.art, modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.58f),
-                        0.30f to Color.Black.copy(alpha = 0.08f),
+                        0f to Color.Black.copy(alpha = 0.60f),
+                        0.26f to Color.Black.copy(alpha = 0.06f),
                         0.72f to Color.Black.copy(alpha = 0.14f),
-                        1f to Color.Black.copy(alpha = 0.78f)
+                        1f to Color.Black.copy(alpha = 0.82f)
                     )
                 )
         )
 
-        // Tap navigation zones
-        Row(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.weight(1f).fillMaxHeight().clickable { onStep(-1) })
-            Box(modifier = Modifier.weight(2f).fillMaxHeight().clickable { onStep(1) })
+        // Tap navigation zones (disabled while viewers sheet is open)
+        if (!showViewersSheet) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f).fillMaxHeight().clickable { onStep(-1) })
+                Box(modifier = Modifier.weight(2f).fillMaxHeight().clickable { onStep(1) })
+            }
         }
 
         Column(
@@ -843,7 +937,12 @@ fun StoryViewerOverlay(
                         AvatarBadge(avatar = story.avatar, size = 38.dp, cornerRadius = 19.dp)
                         Column {
                             Text(story.authorName, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            Text("${story.timeLabel} · ${story.fontStyle.label}", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                            val meta = when (story.mediaType) {
+                                com.novachat.model.StatusMediaType.IMAGE -> "${story.timeLabel} · Foto"
+                                com.novachat.model.StatusMediaType.VIDEO -> "${story.timeLabel} · Vídeo ${com.novachat.media.NovaMediaHelper.formatDuration(story.mediaDurationMs)}"
+                                com.novachat.model.StatusMediaType.TEXT -> "${story.timeLabel} · ${story.fontStyle.label}"
+                            }
+                            Text(meta, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -880,63 +979,256 @@ fun StoryViewerOverlay(
                 }
             }
 
-            // Center Full-Screen Styled Status Text (WhatsApp / Telegram style)
+            // Center Content: Styled text (TEXT mode) OR Video loading spinner OR bottom media caption
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
+                contentAlignment = if (story.mediaType == com.novachat.model.StatusMediaType.TEXT) Alignment.Center else Alignment.BottomCenter
             ) {
-                StatusStyledTextBox(
-                    text = story.caption,
-                    fontStyle = story.fontStyle,
-                    textAlign = story.textAlign,
-                    textSize = story.textSize,
-                    textHighlight = story.textHighlight
-                )
+                when (story.mediaType) {
+                    com.novachat.model.StatusMediaType.TEXT -> {
+                        StatusStyledTextBox(
+                            text = story.caption,
+                            fontStyle = story.fontStyle,
+                            textAlign = story.textAlign,
+                            textSize = story.textSize,
+                            textHighlight = story.textHighlight
+                        )
+                    }
+                    com.novachat.model.StatusMediaType.IMAGE, com.novachat.model.StatusMediaType.VIDEO -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (story.mediaType == com.novachat.model.StatusMediaType.VIDEO && loadingMediaStatusId == story.id) {
+                                Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.6f)) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text("Carregando vídeo...", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                    }
+                                }
+                            }
+                            val displayCaption = story.caption.takeIf {
+                                it.isNotBlank() && it != "📷 Foto" && it != "🎬 Vídeo"
+                            }
+                            if (displayCaption != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.Black.copy(alpha = 0.56f),
+                                    modifier = Modifier.padding(bottom = 12.dp)
+                                ) {
+                                    Text(
+                                        text = displayCaption,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (replyText.isEmpty()) {
-                        Text("Responder ao momento...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.72f))
-                    }
-                    BasicTextField(
-                        value = replyText,
-                        onValueChange = { replyText = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                        cursorBrush = SolidColor(Color.White),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Surface(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            if (replyText.isNotBlank()) {
-                                onReply(replyText)
-                                replyText = ""
+            // Bottom Footer: Viewers pill (for my stories) OR Quick reactions + Reply input (for others)
+            if (story.isMine) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { showViewersSheet = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val countLabel = when (story.viewers.size) {
+                                0 -> "Nenhuma visualização ainda"
+                                1 -> "👁 1 visualização"
+                                else -> "👁 ${story.viewers.size} visualizações"
                             }
-                        },
-                    color = Color(0xFF4F5BFF)
+                            Text(
+                                text = countLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        listOf("❤️", "🔥", "😂", "👏", "😮").forEach { emoji ->
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onReply(emoji) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(text = emoji, fontSize = 18.sp)
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (replyText.isEmpty()) {
+                                Text("Responder a ${story.authorName.substringBefore(" ")}...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.72f))
+                            }
+                            BasicTextField(
+                                value = replyText,
+                                onValueChange = { replyText = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                                cursorBrush = SolidColor(Color.White),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (replyText.isNotBlank()) {
+                                        onReply(replyText)
+                                        replyText = ""
+                                    }
+                                },
+                            color = Color(0xFF4F5BFF)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar resposta", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Owner Viewers Sheet Overlay
+        if (showViewersSheet && story.isMine) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable { showViewersSheet = false },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                    color = NovaTheme.colors.surface1,
+                    border = BorderStroke(1.dp, NovaTheme.colors.borderStrong),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false) {}
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar resposta", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Column(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Visualizado por (${story.viewers.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = NovaTheme.colors.text1
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable { showViewersSheet = false },
+                                color = NovaTheme.colors.surface2
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = NovaTheme.colors.text2, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                        if (story.viewers.isEmpty()) {
+                            Text(
+                                text = "Assim que seus contatos abrirem este status, eles aparecerão aqui com o horário.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NovaTheme.colors.text3,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        } else {
+                            androidx.compose.foundation.lazy.LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(story.viewers.size) { idx ->
+                                    val viewer = story.viewers[idx]
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            AvatarBadge(avatar = viewer.avatar, size = 38.dp, cornerRadius = 19.dp)
+                                            Text(
+                                                text = viewer.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = NovaTheme.colors.text1,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = viewer.timeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NovaTheme.colors.text3
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

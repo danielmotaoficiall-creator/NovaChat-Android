@@ -68,6 +68,7 @@ data class ConversationRecord(
     val adminIds: List<String>,
     val participantNames: Map<String, String>,
     val participantHandles: Map<String, String>,
+    val avatarPhotoBytes: ByteArray? = null,
     val lastMessageText: String,
     val lastMessageSenderId: String,
     val lastMessageAt: Long,
@@ -77,7 +78,39 @@ data class ConversationRecord(
     val pinnedMessageText: String? = null,
     val pinnedMessageSender: String? = null,
     val createdAt: Long
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ConversationRecord) return false
+        return id == other.id &&
+            type == other.type &&
+            title == other.title &&
+            description == other.description &&
+            participantIds == other.participantIds &&
+            adminIds == other.adminIds &&
+            participantNames == other.participantNames &&
+            participantHandles == other.participantHandles &&
+            lastMessageText == other.lastMessageText &&
+            lastMessageSenderId == other.lastMessageSenderId &&
+            lastMessageAt == other.lastMessageAt &&
+            readBy == other.readBy &&
+            typingBy == other.typingBy &&
+            pinnedMessageId == other.pinnedMessageId &&
+            pinnedMessageText == other.pinnedMessageText &&
+            pinnedMessageSender == other.pinnedMessageSender &&
+            createdAt == other.createdAt &&
+            (avatarPhotoBytes === other.avatarPhotoBytes || (avatarPhotoBytes != null && other.avatarPhotoBytes != null && avatarPhotoBytes.contentEquals(other.avatarPhotoBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + title.hashCode()
+        result = 31 * result + participantIds.hashCode()
+        result = 31 * result + lastMessageAt.hashCode()
+        result = 31 * result + (avatarPhotoBytes?.size ?: 0)
+        return result
+    }
+}
 
 @Immutable
 data class AttachmentPayload(
@@ -164,13 +197,53 @@ data class StatusRecord(
     val authorHandle: String,
     val caption: String,
     val artKind: ArtKind,
+    val mediaType: com.novachat.model.StatusMediaType = com.novachat.model.StatusMediaType.TEXT,
+    val mediaBytes: ByteArray? = null,
+    val mediaThumbBytes: ByteArray? = null,
+    val mediaChunkCount: Int = 0,
+    val mediaMime: String? = null,
+    val mediaDurationMs: Long = 0L,
     val fontStyle: com.novachat.model.StatusFontStyle = com.novachat.model.StatusFontStyle.MODERNA,
     val textAlign: com.novachat.model.StatusTextAlign = com.novachat.model.StatusTextAlign.CENTER,
     val textSize: com.novachat.model.StatusTextSize = com.novachat.model.StatusTextSize.MEDIUM,
     val textHighlight: com.novachat.model.StatusTextHighlight = com.novachat.model.StatusTextHighlight.NONE,
+    val viewers: Map<String, Long> = emptyMap(),
+    val viewerNames: Map<String, String> = emptyMap(),
     val createdAt: Long,
     val expiresAt: Long
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is StatusRecord) return false
+        return id == other.id &&
+            authorUid == other.authorUid &&
+            caption == other.caption &&
+            artKind == other.artKind &&
+            mediaType == other.mediaType &&
+            mediaChunkCount == other.mediaChunkCount &&
+            mediaMime == other.mediaMime &&
+            mediaDurationMs == other.mediaDurationMs &&
+            fontStyle == other.fontStyle &&
+            textAlign == other.textAlign &&
+            textSize == other.textSize &&
+            textHighlight == other.textHighlight &&
+            viewers == other.viewers &&
+            viewerNames == other.viewerNames &&
+            createdAt == other.createdAt &&
+            expiresAt == other.expiresAt &&
+            (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
+            (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + caption.hashCode()
+        result = 31 * result + mediaType.hashCode()
+        result = 31 * result + viewers.hashCode()
+        result = 31 * result + createdAt.hashCode()
+        return result
+    }
+}
 
 @Immutable
 data class CallHistoryRecord(
@@ -229,6 +302,36 @@ interface NovaRepository {
         description: String,
         members: List<UserProfile>
     ): Result<String>
+    suspend fun updateGroupInfo(
+        groupId: String,
+        title: String,
+        description: String,
+        avatarPhotoBytes: ByteArray? = null,
+        removeAvatar: Boolean = false
+    ): Result<Unit>
+    suspend fun addGroupMembers(
+        groupId: String,
+        actorName: String,
+        newMembers: List<UserProfile>
+    ): Result<Unit>
+    suspend fun removeGroupMember(
+        groupId: String,
+        targetUid: String,
+        targetName: String
+    ): Result<Unit>
+    suspend fun setGroupMemberAdmin(
+        groupId: String,
+        targetUid: String,
+        makeAdmin: Boolean
+    ): Result<Unit>
+    suspend fun leaveGroup(
+        groupId: String,
+        me: UserProfile
+    ): Result<Unit>
+    suspend fun joinGroupByCode(
+        me: UserProfile,
+        rawCodeOrLink: String
+    ): Result<String>
     suspend fun markConversationReadRemote(conversationId: String, uid: String, timestampMs: Long): Result<Unit>
     suspend fun setTypingStatus(conversationId: String, uid: String, typing: Boolean): Result<Unit>
     suspend fun pinMessage(
@@ -279,8 +382,15 @@ interface NovaRepository {
         fontStyle: com.novachat.model.StatusFontStyle = com.novachat.model.StatusFontStyle.MODERNA,
         textAlign: com.novachat.model.StatusTextAlign = com.novachat.model.StatusTextAlign.CENTER,
         textSize: com.novachat.model.StatusTextSize = com.novachat.model.StatusTextSize.MEDIUM,
-        textHighlight: com.novachat.model.StatusTextHighlight = com.novachat.model.StatusTextHighlight.NONE
+        textHighlight: com.novachat.model.StatusTextHighlight = com.novachat.model.StatusTextHighlight.NONE,
+        mediaType: com.novachat.model.StatusMediaType = com.novachat.model.StatusMediaType.TEXT,
+        mediaBytes: ByteArray? = null,
+        mediaThumbBytes: ByteArray? = null,
+        mediaMime: String? = null,
+        mediaDurationMs: Long = 0L
     ): Result<StatusRecord>
+    suspend fun downloadStatusMedia(statusId: String, chunkCount: Int): Result<ByteArray>
+    suspend fun markStatusViewed(statusId: String, viewerUid: String, viewerName: String): Result<Unit>
     suspend fun deleteStatus(statusId: String): Result<Unit>
 
     fun observeCalls(uid: String): Flow<List<CallHistoryRecord>>
