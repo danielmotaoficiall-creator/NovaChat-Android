@@ -857,23 +857,26 @@ fun StoryViewerOverlay(
             com.novachat.model.StatusMediaType.VIDEO -> {
                 val path = videoFilePath
                 if (path != null) {
-                    androidx.compose.ui.viewinterop.AndroidView(
-                        factory = { ctx ->
-                            android.widget.VideoView(ctx).apply {
-                                setVideoPath(path)
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = true
-                                    start()
+                    androidx.compose.runtime.key(story.id, path) {
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { ctx ->
+                                android.widget.VideoView(ctx).apply {
+                                    setVideoPath(path)
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = true
+                                        start()
+                                    }
+                                    setOnErrorListener { _, _, _ -> true }
                                 }
-                            }
-                        },
-                        update = { vv ->
-                            if (!vv.isPlaying) {
-                                runCatching { vv.start() }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                            },
+                            update = { vv ->
+                                if (!vv.isPlaying) {
+                                    runCatching { vv.start() }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else if (mediaBitmap != null) {
                     androidx.compose.foundation.Image(
                         bitmap = mediaBitmap,

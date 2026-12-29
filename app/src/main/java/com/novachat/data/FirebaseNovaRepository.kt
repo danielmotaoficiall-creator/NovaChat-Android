@@ -1060,6 +1060,8 @@ class FirebaseNovaRepository(
 
     override fun observeStatuses(): Flow<List<StatusRecord>> = callbackFlow {
         val reg = db.collection("statuses")
+            .whereGreaterThan("createdAt", 0L)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(60)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
@@ -1096,29 +1098,45 @@ class FirebaseNovaRepository(
             com.novachat.model.StatusMediaType.TEXT -> ""
         }
         val cleanCaption = caption.trim().take(280).ifBlank { fallbackCaption }
-        val ref = db.collection("statuses").document(id)
+        val statusesCol = db.collection("statuses")
+        val ref = statusesCol.document(id)
 
         var chunkCount = 0
         if (mediaBytes != null && mediaBytes.size > NovaMediaHelper.MAX_INLINE_BYTES) {
             if (mediaBytes.size.toLong() > NovaMediaHelper.MAX_MEDIA_UPLOAD_BYTES) {
-                error("O vídeo excede o limite atual de ${NovaMediaHelper.formatFileSize(NovaMediaHelper.MAX_MEDIA_UPLOAD_BYTES)}.")
+                throw NovaUserMessageException(
+                    "O vídeo excede o limite atual de ${NovaMediaHelper.formatFileSize(NovaMediaHelper.MAX_MEDIA_UPLOAD_BYTES)}."
+                )
             }
             val chunkSize = NovaMediaHelper.CHUNK_SIZE_BYTES
             var offset = 0
             var index = 0
-            val chunksCol = ref.collection("chunks")
-            while (offset < mediaBytes.size) {
-                val end = minOf(offset + chunkSize, mediaBytes.size)
-                val slice = mediaBytes.copyOfRange(offset, end)
-                chunksCol.document("c_$index").set(
-                    mapOf(
-                        "authorUid" to me.uid,
-                        "chunkIndex" to index,
-                        "chunkData" to Blob.fromBytes(slice)
-                    )
-                ).await()
-                offset = end
-                index++
+            try {
+                while (offset < mediaBytes.size) {
+                    val end = minOf(offset + chunkSize, mediaBytes.size)
+                    val slice = mediaBytes.copyOfRange(offset, end)
+                    val chunkId = "chk_${id}_$index"
+                    statusesCol.document(chunkId).set(
+                        mapOf(
+                            "id" to chunkId,
+                            "authorUid" to me.uid,
+                            "caption" to "chunk",
+                            "mediaType" to "CHUNK",
+                            "parentStatusId" to id,
+                            "chunkIndex" to index,
+                            "chunkData" to Blob.fromBytes(slice),
+                            "createdAt" to 0L,
+                            "expiresAt" to 1L
+                        )
+                    ).await()
+                    offset = end
+                    index++
+                }
+            } catch (t: Throwable) {
+                for (cleanupIdx in 0 until index) {
+                    runCatching { statusesCol.document("chk_${id}_$cleanupIdx").delete().await() }
+                }
+                throw t
             }
             chunkCount = index
         }
@@ -1171,6 +1189,9 @@ class FirebaseNovaRepository(
                 )
                 ref.set(legacyPayload).await()
             } else {
+                for (cleanupIdx in 0 until chunkCount) {
+                    runCatching { statusesCol.document("chk_${id}_$cleanupIdx").delete().await() }
+                }
                 throw e
             }
         }
@@ -1199,17 +1220,20 @@ class FirebaseNovaRepository(
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
     override suspend fun downloadStatusMedia(statusId: String, chunkCount: Int): Result<ByteArray> = runCatching {
-        val ref = db.collection("statuses").document(statusId)
+        val statusesCol = db.collection("statuses")
+        val ref = statusesCol.document(statusId)
         if (chunkCount <= 0) {
             val snap = ref.get().await()
             val blob = snap.getBlob("mediaData") ?: error("Mídia do momento indisponível.")
             return@runCatching blob.toBytes()
         }
         val out = ByteArrayOutputStream()
-        val chunksCol = ref.collection("chunks")
+        val legacyChunksCol = ref.collection("chunks")
         for (idx in 0 until chunkCount) {
-            val snap = chunksCol.document("c_$idx").get().await()
-            val blob = snap.getBlob("chunkData") ?: error("Parte do vídeo não encontrada.")
+            val siblingSnap = statusesCol.document("chk_${statusId}_$idx").get().await()
+            val blob = siblingSnap.getBlob("chunkData")
+                ?: runCatching { legacyChunksCol.document("c_$idx").get().await().getBlob("chunkData") }.getOrNull()
+                ?: error("Parte do vídeo não encontrada.")
             out.write(blob.toBytes())
         }
         out.toByteArray()
@@ -1236,11 +1260,13 @@ class FirebaseNovaRepository(
     }
 
     override suspend fun deleteStatus(statusId: String): Result<Unit> = runCatching {
-        val ref = db.collection("statuses").document(statusId)
+        val statusesCol = db.collection("statuses")
+        val ref = statusesCol.document(statusId)
         val snap = runCatching { ref.get().await() }.getOrNull()
         val chunkCount = snap?.getLong("mediaChunkCount")?.toInt() ?: 0
         ref.delete().await()
         for (idx in 0 until chunkCount) {
+            runCatching { statusesCol.document("chk_${statusId}_$idx").delete().await() }
             runCatching { ref.collection("chunks").document("c_$idx").delete().await() }
         }
         Unit
@@ -1488,6 +1514,7 @@ class FirebaseNovaRepository(
 
     @Suppress("UNCHECKED_CAST")
     private fun DocumentSnapshot.toStatusRecord(): StatusRecord? {
+        if (getString("mediaType") == "CHUNK") return null
         val id = getString("id") ?: id
         val authorUid = getString("authorUid") ?: return null
         val caption = getString("caption") ?: return null
@@ -1547,7 +1574,10 @@ class FirebaseNovaRepository(
         )
     }
 
+    private class NovaUserMessageException(message: String) : IllegalStateException(message)
+
     private fun mapFirebaseError(t: Throwable): String {
+        if (t is NovaUserMessageException && !t.message.isNullOrBlank()) return t.message!!
         if (t.message == "HANDLE_TAKEN") return "Este @usuario já está em uso. Escolha outro."
         return when (t) {
             is FirebaseNetworkException -> "Sem conexão com a internet. Verifique sua rede."

@@ -13,8 +13,8 @@ android {
         applicationId = "com.novachat.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.11.0"
+        versionCode = 16
+        versionName = "2.11.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
