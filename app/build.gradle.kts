@@ -13,8 +13,8 @@ android {
         applicationId = "com.novachat.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.12.0"
+        versionCode = 19
+        versionName = "2.12.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -76,6 +76,11 @@ dependencies {
 
     // Real-time P2P Voice & Video Calling (WebRTC)
     implementation("io.getstream:stream-webrtc-android:1.2.2")
+
+    // Hardware-accelerated on-device video compression (1-min Status & chat videos)
+    implementation("androidx.media3:media3-transformer:1.4.1")
+    implementation("androidx.media3:media3-effect:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.core:core-splashscreen:1.0.1")

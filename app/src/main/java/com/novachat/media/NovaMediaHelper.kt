@@ -34,8 +34,9 @@ object NovaMediaHelper {
     const val MAX_STATUS_PHOTOS = 15
     const val MAX_STATUS_BATCH_ITEMS = 15
     const val MAX_STATUS_VIDEO_DURATION_SEC = 60
-    const val MAX_STATUS_VIDEO_DURATION_MS = 60_500L // 1 minute max (+0.5s rounding grace)
+    const val MAX_STATUS_VIDEO_DURATION_MS = 60_999L // Accepts full 1:00 videos including camera GOP rounding
     const val MAX_STATUS_BATCH_TOTAL_BYTES = 45L * 1024L * 1024L // Safe RAM budget per batch
+    private const val VIDEO_COMPRESS_TRIGGER_BYTES = 18L * 1024L * 1024L
 
     private const val MAX_IMAGE_DIMENSION = 1600
     private const val MAX_IMAGE_TARGET_BYTES = 560_000
@@ -152,46 +153,83 @@ object NovaMediaHelper {
     ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
-            val bytes = readUriBytesWithLimit(
-                context = context,
-                uri = uri,
-                maxBytes = MAX_VIDEO_UPLOAD_BYTES,
-                overLimitMessage = "Vídeo acima do limite atual de 25 MB. Vídeos maiores (até 3 GB) exigem armazenamento dedicado de arquivos em nuvem."
-            )
-            if (bytes.isEmpty()) error("Vídeo vazio ou ilegível.")
+            val reportedSize = queryFileSize(context, uri)
+            var tempCompressedFile: File? = null
+            var effectiveUri = uri
 
-            var durationMs = 0L
-            var thumbBytes: ByteArray? = null
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, uri)
-                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: retriever.frameAtTime
-                if (frame != null) {
-                    val thumb = scaleDownIfNeeded(frame, MAX_THUMB_DIMENSION)
-                    if (thumb !== frame) frame.recycle()
-                    thumbBytes = compressJpegToTarget(thumb, 42_000)
-                    thumb.recycle()
+            // Automatically compress heavy 1080p/4K videos so 1-minute smartphone videos fit smoothly
+            if (reportedSize == null || reportedSize > VIDEO_COMPRESS_TRIGGER_BYTES) {
+                val compressed = NovaVideoCompressor.compressForUpload(context, uri).getOrNull()
+                if (compressed != null && compressed.exists() && compressed.length() > 0L) {
+                    val useCompressed = reportedSize == null || compressed.length() < reportedSize
+                    if (useCompressed) {
+                        tempCompressedFile = compressed
+                        effectiveUri = Uri.fromFile(compressed)
+                    } else {
+                        runCatching { compressed.delete() }
+                    }
                 }
-            } catch (_: Exception) {
-                // Keep video sendable even if OEM codec fails thumbnail extraction
-            } finally {
-                runCatching { retriever.release() }
             }
 
-            val mime = resolver.getType(uri)?.takeIf { it.startsWith("video/") } ?: "video/mp4"
-            val fileName = sanitizeFileName(queryDisplayName(context, uri) ?: "video_${System.currentTimeMillis()}.mp4")
-            AttachmentPayload(
-                messageType = MessageType.VIDEO,
-                caption = caption.trim(),
-                mediaBytes = bytes,
-                mediaThumbBytes = thumbBytes,
-                mediaMime = mime,
-                mediaFileName = fileName,
-                mediaSizeBytes = bytes.size.toLong(),
-                mediaDurationMs = durationMs
-            )
+            try {
+                val bytes = if (tempCompressedFile != null) {
+                    if (tempCompressedFile.length() > MAX_VIDEO_UPLOAD_BYTES) {
+                        error("O vídeo ainda excede o limite máximo de 25 MB. Escolha um vídeo mais curto.")
+                    }
+                    tempCompressedFile.readBytes()
+                } else {
+                    readUriBytesWithLimit(
+                        context = context,
+                        uri = effectiveUri,
+                        maxBytes = MAX_VIDEO_UPLOAD_BYTES,
+                        overLimitMessage = "O vídeo excede o limite máximo de 25 MB. Escolha um vídeo mais curto."
+                    )
+                }
+                if (bytes.isEmpty()) error("Vídeo vazio ou ilegível.")
+
+                var durationMs = 0L
+                var thumbBytes: ByteArray? = null
+                val retriever = MediaMetadataRetriever()
+                try {
+                    if (tempCompressedFile != null) {
+                        retriever.setDataSource(tempCompressedFile.absolutePath)
+                    } else {
+                        retriever.setDataSource(context, effectiveUri)
+                    }
+                    durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.frameAtTime
+                    if (frame != null) {
+                        val thumb = scaleDownIfNeeded(frame, MAX_THUMB_DIMENSION)
+                        if (thumb !== frame) frame.recycle()
+                        thumbBytes = compressJpegToTarget(thumb, 42_000)
+                        thumb.recycle()
+                    }
+                } catch (_: Exception) {
+                    // Keep video sendable even if OEM codec fails thumbnail extraction
+                } finally {
+                    runCatching { retriever.release() }
+                }
+
+                val mime = if (tempCompressedFile != null) {
+                    "video/mp4"
+                } else {
+                    resolver.getType(uri)?.takeIf { it.startsWith("video/") } ?: "video/mp4"
+                }
+                val fileName = sanitizeFileName(queryDisplayName(context, uri) ?: "video_${System.currentTimeMillis()}.mp4")
+                AttachmentPayload(
+                    messageType = MessageType.VIDEO,
+                    caption = caption.trim(),
+                    mediaBytes = bytes,
+                    mediaThumbBytes = thumbBytes,
+                    mediaMime = mime,
+                    mediaFileName = fileName,
+                    mediaSizeBytes = bytes.size.toLong(),
+                    mediaDurationMs = durationMs
+                )
+            } finally {
+                tempCompressedFile?.let { runCatching { it.delete() } }
+            }
         }
     }
 
@@ -224,7 +262,7 @@ object NovaMediaHelper {
         caption: String = ""
     ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            // Validate duration BEFORE loading bytes into RAM so long videos fail immediately
+            // Validate 1-minute duration BEFORE compressing or loading bytes into RAM
             val preDurationMs = probeVideoDurationMs(context, uri)
             if (preDurationMs > MAX_STATUS_VIDEO_DURATION_MS) {
                 error("Vídeo muito longo (${formatDuration(preDurationMs)}). No Status, o limite é de no máximo 1 minuto (1:00).")

@@ -821,7 +821,7 @@ fun StatusComposerOverlay(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Selecione até ${NovaMediaHelper.MAX_STATUS_PHOTOS} fotos ou vídeos em uma única postagem · Vídeos de até 1 minuto",
+                                    text = "Poste de 1 a ${NovaMediaHelper.MAX_STATUS_PHOTOS} fotos ou vídeos de até 1 minuto em uma única postagem",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.78f),
                                     textAlign = TextAlign.Center
@@ -1162,7 +1162,7 @@ fun StatusComposerOverlay(
                         activeTab == StatusComposerTab.TEXT ->
                             "${textCaption.length}/280 · ${selectedArt.label} · ${fontStyle.label}"
                         mediaDrafts.isEmpty() ->
-                            "Até ${NovaMediaHelper.MAX_STATUS_PHOTOS} fotos · vídeos até 1 min"
+                            "De 1 a ${NovaMediaHelper.MAX_STATUS_PHOTOS} fotos · vídeos até 1 min"
                         photoCount > 0 && videoCount > 0 ->
                             "$photoCount foto(s) · $videoCount vídeo(s) · 24h"
                         videoCount > 0 ->

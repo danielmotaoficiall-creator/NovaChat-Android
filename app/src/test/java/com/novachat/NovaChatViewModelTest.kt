@@ -966,7 +966,21 @@ class NovaChatViewModelTest {
         assertTrue(vm.uiState.value.statusError?.contains("1 minuto") == true)
         assertEquals(0, vm.uiState.value.stories.size)
 
-        // 3. Accepts mixed batch of photos + valid 45s video up to 15 items
+        // 3. Accepts 1 single photo post
+        val singlePhoto = listOf(
+            com.novachat.model.StatusDraftItem(
+                mediaType = com.novachat.model.StatusMediaType.IMAGE,
+                caption = "Foto única",
+                mediaBytes = byteArrayOf(7, 8, 9),
+                mediaMime = "image/jpeg"
+            )
+        )
+        vm.publishStatusBatch(singlePhoto)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.statusError)
+        assertEquals(1, vm.uiState.value.stories.size)
+
+        // 4. Accepts mixed batch of 14 photos + exact 1-minute (60s) video = 15 items
         val validBatch = (1..14).map { idx ->
             com.novachat.model.StatusDraftItem(
                 mediaType = com.novachat.model.StatusMediaType.IMAGE,
@@ -976,18 +990,18 @@ class NovaChatViewModelTest {
             )
         } + com.novachat.model.StatusDraftItem(
             mediaType = com.novachat.model.StatusMediaType.VIDEO,
-            caption = "Vídeo 45s",
+            caption = "Vídeo 1:00",
             mediaBytes = byteArrayOf(1, 2, 3, 4),
             mediaThumbBytes = byteArrayOf(5, 6),
             mediaMime = "video/mp4",
-            mediaDurationMs = 45_000L
+            mediaDurationMs = 60_000L
         )
         vm.publishStatusBatch(validBatch)
         advanceUntilIdle()
         assertNull(vm.uiState.value.statusError)
         assertFalse(vm.uiState.value.statusPublishing)
-        assertEquals(15, vm.uiState.value.stories.size)
-        assertEquals(14, vm.uiState.value.stories.count { it.mediaType == com.novachat.model.StatusMediaType.IMAGE })
+        assertEquals(16, vm.uiState.value.stories.size)
+        assertEquals(15, vm.uiState.value.stories.count { it.mediaType == com.novachat.model.StatusMediaType.IMAGE })
         assertEquals(1, vm.uiState.value.stories.count { it.mediaType == com.novachat.model.StatusMediaType.VIDEO })
     }
 }

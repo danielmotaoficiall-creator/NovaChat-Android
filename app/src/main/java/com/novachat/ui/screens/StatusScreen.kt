@@ -154,7 +154,7 @@ fun StatusScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Compartilhar um momento", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                            Text("Até 15 fotos/vídeos (máx. 1 min) ou texto (24h)", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                            Text("De 1 a 15 fotos ou vídeo de até 1 min (24h)", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.text3)
                     }
