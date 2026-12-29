@@ -139,8 +139,20 @@ data class CallHistoryRecord(
     val calleeName: String,
     val participantIds: List<String>,
     val mediaType: CallMediaType,
-    val status: String, // RINGING | ENDED | MISSED
+    val status: String, // RINGING | ACCEPTED | DECLINED | ENDED | MISSED
     val createdAt: Long
+)
+
+@Immutable
+data class CallSignalRecord(
+    val id: String,
+    val callId: String,
+    val senderId: String,
+    val signalType: String, // OFFER | ANSWER | ICE
+    val sdp: String? = null,
+    val iceMid: String? = null,
+    val iceIndex: Int? = null,
+    val iceCandidate: String? = null
 )
 
 interface NovaRepository {
@@ -203,5 +215,18 @@ interface NovaRepository {
         calleeName: String,
         mediaType: CallMediaType
     ): Result<String>
+    suspend fun updateCallStatus(callId: String, status: String): Result<Unit>
     suspend fun endCall(callId: String): Result<Unit>
+    fun observeCallSignals(conversationId: String, callId: String): Flow<List<CallSignalRecord>>
+    suspend fun sendCallSignal(
+        conversationId: String,
+        me: UserProfile,
+        callId: String,
+        signalType: String,
+        sdp: String? = null,
+        iceMid: String? = null,
+        iceIndex: Int? = null,
+        iceCandidate: String? = null
+    ): Result<Unit>
+    suspend fun cleanupCallSignals(conversationId: String, callId: String, myUid: String)
 }

@@ -1,5 +1,9 @@
 package com.novachat.ui.navigation
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -7,26 +11,35 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.novachat.model.AvatarStyle
+import com.novachat.model.CallMediaType
 import com.novachat.state.NovaChatViewModel
-import com.novachat.ui.components.CallOverlayView
 import com.novachat.ui.components.CreateGroupDialog
 import com.novachat.ui.components.FindByHandleDialog
 import com.novachat.ui.components.FloatingPillBottomBar
 import com.novachat.ui.components.FloatingToastBanner
+import com.novachat.ui.components.IncomingMessageBanner
 import com.novachat.ui.components.LightboxOverlayView
 import com.novachat.ui.components.MainNavTab
 import com.novachat.ui.components.PublishStatusDialog
 import com.novachat.ui.components.QrCodeOverlay
+import com.novachat.ui.components.RealCallOverlayView
 import com.novachat.ui.components.StoryViewerOverlay
 import com.novachat.ui.screens.CallsScreen
 import com.novachat.ui.screens.ChatDetailScreen
@@ -56,15 +69,104 @@ object NovaRoutes {
     const val PROFILE = "profile"
 }
 
+private data class PendingOutgoingCall(
+    val calleeUid: String,
+    val calleeName: String,
+    val avatar: AvatarStyle,
+    val mediaType: CallMediaType
+)
+
 @Composable
 fun NovaChatApp(viewModel: NovaChatViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val webRtcState by viewModel.webRtcState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val startDestination = if (uiState.isAuthenticated) NovaRoutes.CHATS else NovaRoutes.WELCOME
     val currentRoute = navBackStackEntry?.destination?.route ?: startDestination
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val reduced = NovaTheme.reducedMotion
+
+    var pendingCall by remember { mutableStateOf<PendingOutgoingCall?>(null) }
+    var pendingAcceptIncoming by remember { mutableStateOf(false) }
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val audioOk = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val needCamera = pendingCall?.mediaType == CallMediaType.VIDEO ||
+            (pendingAcceptIncoming && uiState.activeCall?.mediaType == CallMediaType.VIDEO)
+        val cameraOk = !needCamera || results[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+        val out = pendingCall
+        val acceptIn = pendingAcceptIncoming
+        pendingCall = null
+        pendingAcceptIncoming = false
+
+        if (!audioOk || !cameraOk) {
+            viewModel.showSnackbar(
+                if (needCamera) "Permita microfone e câmera para realizar chamada de vídeo."
+                else "Permita o microfone para realizar chamada de voz."
+            )
+            return@rememberLauncherForActivityResult
+        }
+
+        if (acceptIn) {
+            viewModel.acceptIncomingCall()
+        } else if (out != null) {
+            viewModel.startCallWithUser(out.calleeUid, out.calleeName, out.avatar, out.mediaType)
+        }
+    }
+
+    fun startCallWithPermissions(calleeUid: String, calleeName: String, avatar: AvatarStyle, mediaType: CallMediaType) {
+        val required = if (mediaType == CallMediaType.VIDEO) {
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        } else {
+            arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
+        val missing = required.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            viewModel.startCallWithUser(calleeUid, calleeName, avatar, mediaType)
+        } else {
+            pendingAcceptIncoming = false
+            pendingCall = PendingOutgoingCall(calleeUid, calleeName, avatar, mediaType)
+            callPermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    fun acceptIncomingWithPermissions() {
+        val active = uiState.activeCall ?: return
+        val required = if (active.mediaType == CallMediaType.VIDEO) {
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        } else {
+            arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
+        val missing = required.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            viewModel.acceptIncomingCall()
+        } else {
+            pendingCall = null
+            pendingAcceptIncoming = true
+            callPermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    LaunchedEffect(uiState.pendingOpenChatId, uiState.isAuthenticated) {
+        val targetId = uiState.pendingOpenChatId
+        if (uiState.isAuthenticated && !targetId.isNullOrBlank()) {
+            viewModel.consumePendingOpenChat()
+            navController.navigate(NovaRoutes.CHAT_DETAIL) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     val topLevelRoutes = setOf(NovaRoutes.CHATS, NovaRoutes.CALLS, NovaRoutes.CONTACTS, NovaRoutes.PROFILE)
 
@@ -165,8 +267,12 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onStartCall = { type ->
                         val chat = uiState.activeChat ?: return@ChatDetailScreen
                         val conv = uiState.conversations.firstOrNull { it.id == chat.id }
+                        if (conv?.type == "GROUP") {
+                            viewModel.showSnackbar("Chamadas em tempo real funcionam em conversas individuais.")
+                            return@ChatDetailScreen
+                        }
                         val calleeUid = conv?.participantIds?.firstOrNull { it != uiState.userUid }.orEmpty()
-                        viewModel.startCallWithUser(calleeUid, chat.name, chat.avatar, type)
+                        startCallWithPermissions(calleeUid, chat.name, chat.avatar, type)
                     },
                     onComposerChange = viewModel::updateComposerText,
                     onSendMessage = viewModel::sendMessage,
@@ -201,12 +307,11 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         viewModel.setGlobalScope("Tudo")
                         navController.navigate(NovaRoutes.GLOBAL_SEARCH)
                     },
-                    onCallGroup = { type ->
-                        val g = uiState.activeGroup ?: return@GroupDetailScreen
-                        viewModel.startCallWithUser("", g.name, g.avatar, type)
+                    onCallGroup = { _ ->
+                        viewModel.showSnackbar("Selecione um membro abaixo para iniciar chamada de voz ou vídeo.")
                     },
                     onOpenMedia = {
-                        viewModel.setMediaTab("Links")
+                        viewModel.setMediaTab("Fotos")
                         navController.navigate(NovaRoutes.MEDIA)
                     },
                     onCopyInvite = { link ->
@@ -258,7 +363,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onStartCall = { record ->
                         val raw = uiState.callRecords.firstOrNull { it.id == record.id }
                         val otherUid = raw?.participantIds?.firstOrNull { it != uiState.userUid }.orEmpty()
-                        viewModel.startCallWithUser(otherUid, record.name, record.avatar, record.mediaType)
+                        startCallWithPermissions(otherUid, record.name, record.avatar, record.mediaType)
                     }
                 )
             }
@@ -275,7 +380,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         }
                     },
                     onCallContact = { contact, type ->
-                        viewModel.startCallWithUser(contact.id, contact.name, contact.avatar, type)
+                        startCallWithPermissions(contact.id, contact.name, contact.avatar, type)
                     }
                 )
             }
@@ -379,10 +484,15 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
         }
 
         uiState.activeCall?.let { call ->
-            CallOverlayView(
+            RealCallOverlayView(
                 call = call,
+                webRtcState = webRtcState,
+                onAcceptCall = { acceptIncomingWithPermissions() },
+                onDeclineCall = viewModel::declineIncomingCall,
                 onToggleMute = viewModel::toggleCallMute,
                 onToggleSpeaker = viewModel::toggleCallSpeaker,
+                onToggleCamera = viewModel::toggleCallCamera,
+                onSwitchCamera = viewModel::switchCallCamera,
                 onEndCall = viewModel::endCall
             )
         }
@@ -405,8 +515,24 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             )
         }
 
+        IncomingMessageBanner(
+            senderName = uiState.incomingBanner?.senderName,
+            preview = uiState.incomingBanner?.preview,
+            avatar = uiState.incomingBanner?.avatar,
+            onOpenChat = {
+                val convId = uiState.incomingBanner?.conversationId ?: return@IncomingMessageBanner
+                viewModel.dismissIncomingBanner()
+                viewModel.openConversation(convId)
+                navController.navigate(NovaRoutes.CHAT_DETAIL) {
+                    launchSingleTop = true
+                }
+            },
+            onDismiss = viewModel::dismissIncomingBanner,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+
         FloatingToastBanner(
-            message = uiState.snackbarMessage,
+            message = if (uiState.incomingBanner == null) uiState.snackbarMessage else null,
             modifier = Modifier.align(Alignment.TopCenter)
         )
     }

@@ -97,6 +97,7 @@ import com.novachat.model.CallMediaType
 import com.novachat.model.ChatCategory
 import com.novachat.model.ChatMessage
 import com.novachat.model.MessageType
+import com.novachat.notifications.NovaForegroundTracker
 import com.novachat.state.NovaUiState
 import com.novachat.ui.components.AttachmentPickerDialog
 import com.novachat.ui.components.AvatarBadge
@@ -153,8 +154,12 @@ fun ChatDetailScreen(
     var recordingElapsedMs by remember { mutableLongStateOf(0L) }
     val recordingAmplitudes = remember { mutableStateListOf<Float>() }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(chat?.id) {
+        NovaForegroundTracker.activeVisibleChatId = chat?.id.orEmpty()
         onDispose {
+            if (NovaForegroundTracker.activeVisibleChatId == chat?.id.orEmpty()) {
+                NovaForegroundTracker.activeVisibleChatId = ""
+            }
             voiceRecorder.cancel()
             voicePlayer.stopAndRelease()
         }

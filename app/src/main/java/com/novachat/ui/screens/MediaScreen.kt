@@ -147,7 +147,7 @@ fun MediaScreen(
             when (uiState.mediaTab) {
                 "Fotos" -> {
                     if (uiState.photos.isEmpty()) {
-                        item(key = "empty_photos") { EmptyMediaCard("Fotos", "As fotos enviadas nesta conversa aparecem aqui.") }
+                        item(key = "empty_photos") { EmptyMediaCard("Fotos", "As fotos enviadas nesta conversa aparecem aqui.", onBack) }
                     } else {
                         val rows = uiState.photos.chunked(3)
                         items(rows.size, key = { "photo_row_$it" }) { rowIndex ->
@@ -189,7 +189,7 @@ fun MediaScreen(
 
                 "Vídeos" -> {
                     if (uiState.videos.isEmpty()) {
-                        item(key = "empty_videos") { EmptyMediaCard("Vídeos", "Os vídeos compartilhados nesta conversa aparecem aqui.") }
+                        item(key = "empty_videos") { EmptyMediaCard("Vídeos", "Os vídeos compartilhados nesta conversa aparecem aqui.", onBack) }
                     } else {
                         items(uiState.videos, key = { it.id }) { vid ->
                             val thumb = rememberDecodedBitmap("mvid_${vid.id}", vid.thumbBytes)
@@ -234,7 +234,7 @@ fun MediaScreen(
 
                 "Documentos" -> {
                     if (uiState.docs.isEmpty()) {
-                        item(key = "empty_docs") { EmptyMediaCard("Documentos", "PDFs e arquivos enviados nesta conversa aparecem aqui.") }
+                        item(key = "empty_docs") { EmptyMediaCard("Documentos", "PDFs e arquivos enviados nesta conversa aparecem aqui.", onBack) }
                     } else {
                         items(uiState.docs, key = { it.id }) { doc ->
                             Surface(
@@ -267,7 +267,7 @@ fun MediaScreen(
 
                 else -> {
                     if (uiState.links.isEmpty()) {
-                        item(key = "empty_links") { EmptyMediaCard("Links", "Links enviados nas mensagens desta conversa aparecem aqui.") }
+                        item(key = "empty_links") { EmptyMediaCard("Links", "Links enviados nas mensagens desta conversa aparecem aqui.", onBack) }
                     } else {
                         items(uiState.links, key = { it.id }) { lk ->
                             Surface(
@@ -304,7 +304,7 @@ fun MediaScreen(
 }
 
 @Composable
-private fun EmptyMediaCard(tab: String, subtitle: String) {
+private fun EmptyMediaCard(tab: String, subtitle: String, onBackToChat: () -> Unit) {
     val colors = NovaTheme.colors
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -319,6 +319,20 @@ private fun EmptyMediaCard(tab: String, subtitle: String) {
             Text("Nenhum item em $tab", style = MaterialTheme.typography.titleMedium, color = colors.text1)
             Spacer(Modifier.height(4.dp))
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.text3, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onBackToChat() },
+                color = colors.accent
+            ) {
+                Text(
+                    text = "Voltar ao chat para enviar",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                )
+            }
         }
     }
 }

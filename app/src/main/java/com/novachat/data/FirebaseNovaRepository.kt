@@ -591,10 +591,86 @@ class FirebaseNovaRepository(
         id
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
-    override suspend fun endCall(callId: String): Result<Unit> = runCatching {
-        db.collection("calls").document(callId).update("status", "ENDED").await()
+    override suspend fun updateCallStatus(callId: String, status: String): Result<Unit> = runCatching {
+        db.collection("calls").document(callId).update("status", status).await()
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun endCall(callId: String): Result<Unit> = updateCallStatus(callId, "ENDED")
+
+    override fun observeCallSignals(conversationId: String, callId: String): Flow<List<CallSignalRecord>> = callbackFlow {
+        val reg = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .whereEqualTo("callId", callId)
+            .addSnapshotListener { snap, _ ->
+                val signals = snap?.documents?.mapNotNull { doc ->
+                    if (doc.getString("messageType") != "SIGNAL") return@mapNotNull null
+                    val senderId = doc.getString("senderId") ?: return@mapNotNull null
+                    val signalType = doc.getString("signalType") ?: return@mapNotNull null
+                    CallSignalRecord(
+                        id = doc.id,
+                        callId = callId,
+                        senderId = senderId,
+                        signalType = signalType,
+                        sdp = doc.getString("sdp"),
+                        iceMid = doc.getString("iceMid"),
+                        iceIndex = doc.getLong("iceIndex")?.toInt(),
+                        iceCandidate = doc.getString("iceCandidate")
+                    )
+                }.orEmpty()
+                trySend(signals)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    override suspend fun sendCallSignal(
+        conversationId: String,
+        me: UserProfile,
+        callId: String,
+        signalType: String,
+        sdp: String?,
+        iceMid: String?,
+        iceIndex: Int?,
+        iceCandidate: String?
+    ): Result<Unit> = runCatching {
+        val sigId = "sig_${callId}_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val data = mutableMapOf<String, Any>(
+            "id" to sigId,
+            "senderId" to me.uid,
+            "senderName" to me.displayName,
+            "text" to "signal",
+            "messageType" to "SIGNAL",
+            "callId" to callId,
+            "signalType" to signalType,
+            "reactions" to emptyMap<String, String>(),
+            "createdAt" to 0L
+        )
+        sdp?.let { data["sdp"] = it }
+        iceMid?.let { data["iceMid"] = it }
+        iceIndex?.let { data["iceIndex"] = it }
+        iceCandidate?.let { data["iceCandidate"] = it }
+
+        db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .document(sigId)
+            .set(data)
+            .await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun cleanupCallSignals(conversationId: String, callId: String, myUid: String) {
+        runCatching {
+            val col = db.collection("conversations").document(conversationId).collection("messages")
+            val snap = col.whereEqualTo("callId", callId).get().await()
+            snap.documents.forEach { doc ->
+                if (doc.getString("senderId") == myUid) {
+                    runCatching { doc.reference.delete().await() }
+                }
+            }
+        }
+    }
 
     private fun DocumentSnapshot.toUserProfile(): UserProfile? {
         val uid = getString("uid") ?: return null
@@ -647,7 +723,7 @@ class FirebaseNovaRepository(
     @Suppress("UNCHECKED_CAST")
     private fun DocumentSnapshot.toMessageRecord(): MessageRecord? {
         val rawType = getString("messageType")
-        if (rawType == "CHUNK") return null
+        if (rawType == "CHUNK" || rawType == "SIGNAL") return null
         val id = getString("id") ?: id
         val senderId = getString("senderId") ?: return null
         val text = getString("text") ?: return null

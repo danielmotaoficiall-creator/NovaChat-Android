@@ -1,9 +1,12 @@
 package com.novachat.state
 
+import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.novachat.calls.NovaWebRtcEngine
+import com.novachat.calls.WebRtcUiState
 import com.novachat.data.CallHistoryRecord
 import com.novachat.data.ConversationRecord
 import com.novachat.data.FirebaseNovaRepository
@@ -16,6 +19,7 @@ import com.novachat.model.ArtKind
 import com.novachat.model.AvatarStyle
 import com.novachat.model.CallDirection
 import com.novachat.model.CallMediaType
+import com.novachat.model.CallPhase
 import com.novachat.model.CallRecord
 import com.novachat.model.ChatCategory
 import com.novachat.model.ChatMessage
@@ -33,6 +37,10 @@ import com.novachat.model.ReplyReference
 import com.novachat.model.SharedLink
 import com.novachat.model.StoryItem
 import com.novachat.model.UserPresence
+import com.novachat.notifications.NovaForegroundTracker
+import com.novachat.notifications.NovaNotificationManager
+import com.novachat.notifications.NovaReadStore
+import com.novachat.notifications.NovaRealtimeService
 import com.novachat.security.AuthValidator
 import com.novachat.security.PasswordStrength
 import com.novachat.security.ValidationResult
@@ -46,6 +54,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+@Immutable
+data class IncomingMessageAlert(
+    val conversationId: String,
+    val senderName: String,
+    val preview: String,
+    val avatar: AvatarStyle
+)
 
 @Immutable
 data class NovaUiState(
@@ -72,6 +88,7 @@ data class NovaUiState(
     val activeMessages: List<MessageRecord> = emptyList(),
     val statusRecords: List<StatusRecord> = emptyList(),
     val callRecords: List<CallHistoryRecord> = emptyList(),
+    val lastReadAtByChat: Map<String, Long> = emptyMap(),
     val seenStatusIds: Set<String> = emptySet(),
     val pinnedChatIds: Set<String> = emptySet(),
     val mutedChatIds: Set<String> = emptySet(),
@@ -91,13 +108,15 @@ data class NovaUiState(
     val loadingMediaMessageId: String? = null,
     val replyingTo: ReplyReference? = null,
     val activeReactionMessageId: String? = null,
-    // Modals & Overlays
+    // Modals, Notifications & Overlays
     val qrSheetOpen: Boolean = false,
     val addByHandleDialogOpen: Boolean = false,
     val createGroupDialogOpen: Boolean = false,
     val publishStatusDialogOpen: Boolean = false,
     val activeCallId: String? = null,
     val activeCall: ActiveCallOverlay? = null,
+    val incomingBanner: IncomingMessageAlert? = null,
+    val pendingOpenChatId: String? = null,
     val lightboxMedia: LightboxMedia? = null,
     val activeStoryIndex: Int? = null,
     val snackbarMessage: String? = null
@@ -184,6 +203,13 @@ data class NovaUiState(
                 emptyList()
             }
 
+            val readAt = lastReadAtByChat[conv.id] ?: 0L
+            val hasUnread = conv.lastMessageAt > 0L &&
+                conv.lastMessageSenderId.isNotBlank() &&
+                conv.lastMessageSenderId != userUid &&
+                conv.lastMessageAt > readAt &&
+                conv.id != activeChatId
+
             ChatThread(
                 id = conv.id,
                 name = displayName,
@@ -192,7 +218,7 @@ data class NovaUiState(
                 category = if (isGroup) ChatCategory.GROUP else ChatCategory.DIRECT,
                 membersLabel = if (isGroup) "${conv.participantIds.size} membros" else null,
                 time = formatEpochTime(conv.lastMessageAt),
-                unreadCount = 0,
+                unreadCount = if (hasUnread) 1 else 0,
                 typing = false,
                 preview = conv.lastMessageText.ifBlank { "Sem mensagens ainda" },
                 lastFromMeRead = conv.lastMessageSenderId == userUid,
@@ -260,7 +286,7 @@ data class NovaUiState(
                 AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
             } ?: AuthValidator.avatarFor(otherName, otherUid)
             val direction = when {
-                cr.status == "MISSED" && !isOutgoing -> CallDirection.MISSED
+                (cr.status == "MISSED" || cr.status == "DECLINED") && !isOutgoing -> CallDirection.MISSED
                 isOutgoing -> CallDirection.OUTGOING
                 else -> CallDirection.INCOMING
             }
@@ -272,14 +298,16 @@ data class NovaUiState(
                 mediaType = cr.mediaType,
                 timeLabel = formatEpochTime(cr.createdAt),
                 durationLabel = when (cr.status) {
-                    "RINGING" -> "Em andamento"
+                    "RINGING" -> "Chamando"
+                    "ACCEPTED" -> "Em andamento"
+                    "DECLINED" -> "Recusada"
                     "MISSED" -> "Não atendida"
                     else -> "Encerrada"
                 }
             )
         }
 
-    val totalUnreadCount: Int get() = 0
+    val totalUnreadCount: Int get() = chats.count { it.unreadCount > 0 }
     val unseenStoriesCount: Int get() = stories.count { !it.seen }
 
     val photos: List<MediaPhoto>
@@ -356,15 +384,29 @@ data class NovaUiState(
 }
 
 class NovaChatViewModel(
-    private val repository: NovaRepository = FirebaseNovaRepository()
+    private val repository: NovaRepository = FirebaseNovaRepository(),
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(NovaUiState())
     val uiState: StateFlow<NovaUiState> = _uiState.asStateFlow()
 
+    private val _webRtcState = MutableStateFlow(WebRtcUiState())
+    val webRtcState: StateFlow<WebRtcUiState> = _webRtcState.asStateFlow()
+
+    private val readStore: NovaReadStore? = appContext?.let { NovaReadStore(it) }
     private var sessionJobs: MutableList<Job> = mutableListOf()
     private var messagesJob: Job? = null
     private var snackbarJob: Job? = null
+    private var bannerJob: Job? = null
+
+    private var webRtcEngine: NovaWebRtcEngine? = null
+    private var callSignalsJob: Job? = null
+    private var webRtcStateJob: Job? = null
+    private val processedSignalIds = mutableSetOf<String>()
+    private val handledCallIds = mutableSetOf<String>()
+    private var initialConversationsLoaded = false
+    private val lastSeenConvTimestamps = mutableMapOf<String, Long>()
 
     init {
         val existing = repository.currentSession()
@@ -381,6 +423,14 @@ class NovaChatViewModel(
 
     private fun startSessionListeners(uid: String) {
         cancelSessionListeners()
+        initialConversationsLoaded = false
+        lastSeenConvTimestamps.clear()
+
+        val savedReads = readStore?.loadAll(uid).orEmpty()
+        if (savedReads.isNotEmpty()) {
+            _uiState.update { it.copy(lastReadAtByChat = savedReads) }
+        }
+        appContext?.let { NovaRealtimeService.startIfSignedIn(it) }
 
         sessionJobs += viewModelScope.launch {
             repository.observeCurrentUser(uid).collect { profile ->
@@ -396,6 +446,28 @@ class NovaChatViewModel(
         }
         sessionJobs += viewModelScope.launch {
             repository.observeConversations(uid).collect { convs ->
+                if (!initialConversationsLoaded) {
+                    convs.forEach { c ->
+                        lastSeenConvTimestamps[c.id] = c.lastMessageAt
+                        NovaForegroundTracker.markConversationSeen(c.id, c.lastMessageAt)
+                    }
+                    initialConversationsLoaded = true
+                } else {
+                    val activeId = _uiState.value.activeChatId
+                    convs.forEach { c ->
+                        val prevTs = lastSeenConvTimestamps[c.id] ?: 0L
+                        if (c.lastMessageAt > prevTs) {
+                            lastSeenConvTimestamps[c.id] = c.lastMessageAt
+                            if (c.lastMessageSenderId.isNotBlank() && c.lastMessageSenderId != uid) {
+                                if (c.id == activeId && NovaForegroundTracker.isAppInForeground) {
+                                    markConversationRead(c.id, c.lastMessageAt)
+                                } else {
+                                    triggerIncomingMessageNotification(c)
+                                }
+                            }
+                        }
+                    }
+                }
                 _uiState.update { it.copy(conversations = convs) }
             }
         }
@@ -407,7 +479,145 @@ class NovaChatViewModel(
         sessionJobs += viewModelScope.launch {
             repository.observeCalls(uid).collect { list ->
                 _uiState.update { it.copy(callRecords = list) }
+                syncIncomingAndActiveCalls(uid, list)
             }
+        }
+    }
+
+    private fun triggerIncomingMessageNotification(conv: ConversationRecord) {
+        val state = _uiState.value
+        val isGroup = conv.type == "GROUP"
+        val senderUser = state.allUsers.firstOrNull { it.uid == conv.lastMessageSenderId }
+        val senderName = if (isGroup) {
+            val title = conv.title.ifBlank { "Grupo" }
+            val who = senderUser?.displayName ?: conv.participantNames[conv.lastMessageSenderId]
+            if (who != null) "$title · $who" else title
+        } else {
+            senderUser?.displayName ?: conv.participantNames[conv.lastMessageSenderId] ?: "Nova mensagem"
+        }
+        val avatar = senderUser?.let {
+            AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+        } ?: AuthValidator.avatarFor(senderName, conv.id)
+        val preview = conv.lastMessageText.ifBlank { "Nova mensagem" }
+
+        // Native Android heads-up notification ("balão") + sound + vibration
+        appContext?.let { ctx ->
+            if (NovaForegroundTracker.shouldNotifyMessage(conv.id, conv.lastMessageAt)) {
+                NovaNotificationManager.showMessageNotification(
+                    context = ctx,
+                    conversationId = conv.id,
+                    senderName = senderName,
+                    messageText = preview,
+                    timestampMs = conv.lastMessageAt
+                )
+            }
+        }
+
+        // In-app clickable heads-up banner if user is on another screen
+        showIncomingBanner(
+            IncomingMessageAlert(
+                conversationId = conv.id,
+                senderName = senderName,
+                preview = preview,
+                avatar = avatar
+            )
+        )
+    }
+
+    private fun showIncomingBanner(alert: IncomingMessageAlert) {
+        bannerJob?.cancel()
+        _uiState.update { it.copy(incomingBanner = alert) }
+        bannerJob = viewModelScope.launch {
+            delay(4500L)
+            _uiState.update { it.copy(incomingBanner = null) }
+        }
+    }
+
+    fun dismissIncomingBanner() {
+        bannerJob?.cancel()
+        _uiState.update { it.copy(incomingBanner = null) }
+    }
+
+    fun requestOpenChatFromNotification(conversationId: String) {
+        if (conversationId.isBlank()) return
+        openConversation(conversationId)
+        _uiState.update { it.copy(pendingOpenChatId = conversationId, incomingBanner = null) }
+    }
+
+    fun consumePendingOpenChat() {
+        _uiState.update { it.copy(pendingOpenChatId = null) }
+    }
+
+    private fun markConversationRead(conversationId: String, timestampMs: Long) {
+        val uid = _uiState.value.userUid
+        val ts = maxOf(timestampMs, System.currentTimeMillis())
+        _uiState.update { s ->
+            val current = s.lastReadAtByChat[conversationId] ?: 0L
+            if (ts <= current) s else s.copy(lastReadAtByChat = s.lastReadAtByChat + (conversationId to ts))
+        }
+        if (uid.isNotBlank()) {
+            readStore?.markRead(uid, conversationId, ts)
+        }
+        NovaForegroundTracker.markConversationSeen(conversationId, ts)
+        appContext?.let { NovaNotificationManager.cancelConversationNotification(it, conversationId) }
+    }
+
+    private fun syncIncomingAndActiveCalls(uid: String, calls: List<CallHistoryRecord>) {
+        val currentCall = _uiState.value.activeCall
+        val now = System.currentTimeMillis()
+
+        // 1. Track remote state changes for our active call
+        if (currentCall != null && currentCall.callId.isNotBlank()) {
+            val match = calls.firstOrNull { it.id == currentCall.callId }
+            if (match != null) {
+                when (match.status) {
+                    "ACCEPTED" -> {
+                        if (currentCall.phase == CallPhase.OUTGOING_RINGING) {
+                            _uiState.update { s ->
+                                s.activeCall?.let { c -> s.copy(activeCall = c.copy(phase = CallPhase.CONNECTING)) } ?: s
+                            }
+                        }
+                    }
+                    "DECLINED", "ENDED", "MISSED" -> {
+                        val msg = if (match.status == "DECLINED") "Chamada recusada" else "Chamada encerrada"
+                        teardownActiveCallLocally(notifyMessage = msg)
+                        return
+                    }
+                }
+            }
+            return
+        }
+
+        // 2. Detect new incoming RINGING call for this user
+        val incoming = calls.firstOrNull { c ->
+            c.calleeUid == uid &&
+                c.status == "RINGING" &&
+                c.id !in handledCallIds &&
+                (now - c.createdAt) in 0L..90_000L
+        } ?: return
+
+        handledCallIds.add(incoming.id)
+        val callerUser = _uiState.value.allUsers.firstOrNull { it.uid == incoming.callerUid }
+        val avatar = callerUser?.let {
+            AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex)
+        } ?: AuthValidator.avatarFor(incoming.callerName, incoming.callerUid)
+        val convId = AuthValidator.directConversationId(uid, incoming.callerUid)
+
+        _uiState.update {
+            it.copy(
+                activeCallId = incoming.id,
+                activeCall = ActiveCallOverlay(
+                    callId = incoming.id,
+                    conversationId = convId,
+                    remoteUid = incoming.callerUid,
+                    name = incoming.callerName,
+                    avatar = avatar,
+                    mediaType = incoming.mediaType,
+                    phase = CallPhase.INCOMING_RINGING,
+                    isIncoming = true,
+                    speakerOn = incoming.mediaType == CallMediaType.VIDEO
+                )
+            )
         }
     }
 
@@ -416,6 +626,12 @@ class NovaChatViewModel(
         sessionJobs.clear()
         messagesJob?.cancel()
         messagesJob = null
+        teardownActiveCallLocally(notifyMessage = null)
+    }
+
+    override fun onCleared() {
+        teardownActiveCallLocally(notifyMessage = null)
+        super.onCleared()
     }
 
     // -------------------------------------------------------------------------
@@ -601,6 +817,7 @@ class NovaChatViewModel(
     }
 
     fun signOut(onSignedOut: () -> Unit) {
+        appContext?.let { NovaRealtimeService.stop(it) }
         cancelSessionListeners()
         repository.signOut()
         val preservedTheme = _uiState.value.themeMode
@@ -656,18 +873,25 @@ class NovaChatViewModel(
     // Conversations, Direct Chats & Real Groups
     // -------------------------------------------------------------------------
     fun openConversation(conversationId: String) {
+        val convLastAt = _uiState.value.conversations.firstOrNull { it.id == conversationId }?.lastMessageAt ?: 0L
         _uiState.update {
             it.copy(
                 activeChatId = conversationId,
                 activeMessages = emptyList(),
                 replyingTo = null,
-                activeReactionMessageId = null
+                activeReactionMessageId = null,
+                incomingBanner = if (it.incomingBanner?.conversationId == conversationId) null else it.incomingBanner
             )
         }
+        markConversationRead(conversationId, convLastAt)
         messagesJob?.cancel()
         messagesJob = viewModelScope.launch {
             repository.observeMessages(conversationId).collect { msgs ->
                 _uiState.update { it.copy(activeMessages = msgs) }
+                val latestTs = msgs.maxOfOrNull { it.createdAt } ?: 0L
+                if (latestTs > 0L) {
+                    markConversationRead(conversationId, latestTs)
+                }
             }
         }
     }
@@ -982,32 +1206,252 @@ class NovaChatViewModel(
     fun setQrSheetOpen(open: Boolean) = _uiState.update { it.copy(qrSheetOpen = open) }
 
     fun startCallWithUser(calleeUid: String, calleeName: String, avatar: AvatarStyle, mediaType: CallMediaType) {
-        val me = _uiState.value.currentUser
-        _uiState.update { it.copy(activeCall = ActiveCallOverlay(calleeName, avatar, mediaType)) }
-        if (me != null && calleeUid.isNotEmpty() && calleeUid != me.uid) {
-            viewModelScope.launch {
-                repository.createCall(me, calleeUid, calleeName, mediaType).onSuccess { callId ->
-                    _uiState.update { it.copy(activeCallId = callId) }
+        val me = _uiState.value.currentUser ?: return
+        if (calleeUid.isBlank() || calleeUid == me.uid) {
+            showSnackbar("Chamadas em tempo real estão disponíveis em conversas 1 a 1.")
+            return
+        }
+        val directConvId = AuthValidator.directConversationId(me.uid, calleeUid)
+        _uiState.update {
+            it.copy(
+                activeCall = ActiveCallOverlay(
+                    callId = "",
+                    conversationId = directConvId,
+                    remoteUid = calleeUid,
+                    name = calleeName,
+                    avatar = avatar,
+                    mediaType = mediaType,
+                    phase = CallPhase.OUTGOING_RINGING,
+                    isIncoming = false,
+                    speakerOn = mediaType == CallMediaType.VIDEO
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            // Ensure direct conversation exists so signaling security rule p(c) passes
+            val otherUser = _uiState.value.allUsers.firstOrNull { it.uid == calleeUid }
+            if (otherUser != null) {
+                repository.getOrCreateDirectConversation(me, otherUser)
+            }
+
+            repository.createCall(me, calleeUid, calleeName, mediaType).fold(
+                onSuccess = { callId ->
+                    handledCallIds.add(callId)
+                    _uiState.update { s ->
+                        s.copy(
+                            activeCallId = callId,
+                            activeCall = s.activeCall?.copy(callId = callId)
+                        )
+                    }
+                    startWebRtcSession(
+                        callId = callId,
+                        conversationId = directConvId,
+                        mediaType = mediaType,
+                        isCaller = true
+                    )
+                },
+                onFailure = { err ->
+                    teardownActiveCallLocally(notifyMessage = err.message ?: "Não foi possível iniciar a chamada.")
+                }
+            )
+        }
+    }
+
+    fun acceptIncomingCall() {
+        val call = _uiState.value.activeCall ?: return
+        val me = _uiState.value.currentUser ?: return
+        if (call.callId.isBlank()) return
+        appContext?.let { NovaNotificationManager.cancelCallNotification(it) }
+
+        _uiState.update { s ->
+            s.copy(activeCall = call.copy(phase = CallPhase.CONNECTING))
+        }
+
+        viewModelScope.launch {
+            // Ensure direct conversation exists for signaling
+            val callerUser = _uiState.value.allUsers.firstOrNull { it.uid == call.remoteUid }
+            if (callerUser != null) {
+                repository.getOrCreateDirectConversation(me, callerUser)
+            }
+            repository.updateCallStatus(call.callId, "ACCEPTED")
+            startWebRtcSession(
+                callId = call.callId,
+                conversationId = call.conversationId,
+                mediaType = call.mediaType,
+                isCaller = false
+            )
+        }
+    }
+
+    fun declineIncomingCall() {
+        val call = _uiState.value.activeCall ?: return
+        appContext?.let { NovaNotificationManager.cancelCallNotification(it) }
+        val callId = call.callId
+        teardownActiveCallLocally(notifyMessage = "Chamada recusada")
+        if (callId.isNotBlank()) {
+            viewModelScope.launch { repository.updateCallStatus(callId, "DECLINED") }
+        }
+    }
+
+    private fun startWebRtcSession(
+        callId: String,
+        conversationId: String,
+        mediaType: CallMediaType,
+        isCaller: Boolean
+    ) {
+        val ctx = appContext ?: return
+        val me = _uiState.value.currentUser ?: return
+
+        disposeWebRtcOnly()
+        processedSignalIds.clear()
+
+        val engine = NovaWebRtcEngine(
+            context = ctx,
+            onLocalOffer = { sdp ->
+                viewModelScope.launch {
+                    repository.sendCallSignal(conversationId, me, callId, "OFFER", sdp = sdp)
+                }
+            },
+            onLocalAnswer = { sdp ->
+                viewModelScope.launch {
+                    repository.sendCallSignal(conversationId, me, callId, "ANSWER", sdp = sdp)
+                }
+            },
+            onLocalIceCandidate = { mid, index, candidate ->
+                viewModelScope.launch {
+                    repository.sendCallSignal(
+                        conversationId = conversationId,
+                        me = me,
+                        callId = callId,
+                        signalType = "ICE",
+                        iceMid = mid,
+                        iceIndex = index,
+                        iceCandidate = candidate
+                    )
+                }
+            },
+            onConnected = {
+                _uiState.update { s ->
+                    s.activeCall?.let { c ->
+                        s.copy(
+                            activeCall = c.copy(
+                                phase = CallPhase.CONNECTED,
+                                connectedAtMs = if (c.connectedAtMs > 0L) c.connectedAtMs else System.currentTimeMillis()
+                            )
+                        )
+                    } ?: s
+                }
+            },
+            onDisconnected = {
+                // Keep UI controlled by call document status or explicit hangup
+            }
+        )
+        webRtcEngine = engine
+        engine.start(mediaType = mediaType, isCaller = isCaller)
+
+        webRtcStateJob = viewModelScope.launch {
+            engine.uiState.collect { st ->
+                _webRtcState.value = st
+            }
+        }
+
+        callSignalsJob = viewModelScope.launch {
+            repository.observeCallSignals(conversationId, callId).collect { signals ->
+                signals.forEach { sig ->
+                    if (sig.senderId == me.uid) return@forEach
+                    if (!processedSignalIds.add(sig.id)) return@forEach
+                    when (sig.signalType) {
+                        "OFFER" -> if (!isCaller && !sig.sdp.isNullOrBlank()) {
+                            engine.handleRemoteOfferAndCreateAnswer(sig.sdp, mediaType == CallMediaType.VIDEO)
+                        }
+                        "ANSWER" -> if (isCaller && !sig.sdp.isNullOrBlank()) {
+                            engine.handleRemoteAnswer(sig.sdp)
+                        }
+                        "ICE" -> {
+                            val mid = sig.iceMid
+                            val idx = sig.iceIndex
+                            val cand = sig.iceCandidate
+                            if (mid != null && idx != null && cand != null) {
+                                engine.addRemoteIceCandidate(mid, idx, cand)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    fun toggleCallMute() = _uiState.update { s ->
-        s.activeCall?.let { c -> s.copy(activeCall = c.copy(muted = !c.muted)) } ?: s
+    fun toggleCallMute() {
+        var newMuted = false
+        _uiState.update { s ->
+            s.activeCall?.let { c ->
+                newMuted = !c.muted
+                s.copy(activeCall = c.copy(muted = newMuted))
+            } ?: s
+        }
+        webRtcEngine?.setMuted(newMuted)
     }
 
-    fun toggleCallSpeaker() = _uiState.update { s ->
-        s.activeCall?.let { c -> s.copy(activeCall = c.copy(speakerOn = !c.speakerOn)) } ?: s
+    fun toggleCallSpeaker() {
+        var newSpeaker = false
+        _uiState.update { s ->
+            s.activeCall?.let { c ->
+                newSpeaker = !c.speakerOn
+                s.copy(activeCall = c.copy(speakerOn = newSpeaker))
+            } ?: s
+        }
+        webRtcEngine?.setSpeakerphone(newSpeaker)
+    }
+
+    fun toggleCallCamera() {
+        var newCam = true
+        _uiState.update { s ->
+            s.activeCall?.let { c ->
+                newCam = !c.cameraEnabled
+                s.copy(activeCall = c.copy(cameraEnabled = newCam))
+            } ?: s
+        }
+        webRtcEngine?.setCameraEnabled(newCam)
+    }
+
+    fun switchCallCamera() {
+        webRtcEngine?.switchCamera()
     }
 
     fun endCall() {
-        val callId = _uiState.value.activeCallId
-        _uiState.update { it.copy(activeCall = null, activeCallId = null) }
-        if (callId != null) {
-            viewModelScope.launch { repository.endCall(callId) }
+        val call = _uiState.value.activeCall
+        val callId = _uiState.value.activeCallId ?: call?.callId
+        val convId = call?.conversationId.orEmpty()
+        val myUid = _uiState.value.userUid
+        teardownActiveCallLocally(notifyMessage = "Chamada encerrada")
+        if (!callId.isNullOrBlank()) {
+            viewModelScope.launch {
+                repository.endCall(callId)
+                if (convId.isNotBlank() && myUid.isNotBlank()) {
+                    repository.cleanupCallSignals(convId, callId, myUid)
+                }
+            }
         }
-        showSnackbar("Chamada encerrada")
+    }
+
+    private fun disposeWebRtcOnly() {
+        callSignalsJob?.cancel()
+        callSignalsJob = null
+        webRtcStateJob?.cancel()
+        webRtcStateJob = null
+        webRtcEngine?.dispose()
+        webRtcEngine = null
+        _webRtcState.value = WebRtcUiState()
+    }
+
+    private fun teardownActiveCallLocally(notifyMessage: String?) {
+        disposeWebRtcOnly()
+        appContext?.let { NovaNotificationManager.cancelCallNotification(it) }
+        _uiState.update { it.copy(activeCall = null, activeCallId = null) }
+        if (!notifyMessage.isNullOrBlank()) {
+            showSnackbar(notifyMessage)
+        }
     }
 
     fun openLightbox(title: String, subtitle: String, art: ArtKind) =
@@ -1028,10 +1472,10 @@ class NovaChatViewModel(
     }
 
     companion object {
-        val Factory: ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+        fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return NovaChatViewModel(FirebaseNovaRepository()) as T
+                return NovaChatViewModel(FirebaseNovaRepository(), context.applicationContext) as T
             }
         }
     }

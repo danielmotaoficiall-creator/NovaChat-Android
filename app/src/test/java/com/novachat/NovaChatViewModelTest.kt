@@ -274,10 +274,49 @@ class NovaChatViewModelTest {
         assertEquals("seguro.pdf", com.novachat.media.NovaMediaHelper.sanitizeFileName("../../etc/seguro.pdf"))
         assertEquals("0:08", com.novachat.media.NovaMediaHelper.formatDuration(8_000L))
     }
+
+    @Test
+    fun incomingCallRingingAcceptDeclineAndUnreadNotificationBannerWork() = runTest {
+        val repo = FakeNovaRepository()
+        val vm = NovaChatViewModel(repo)
+
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        // Simulate incoming message from another user in a non-open conversation
+        val daniel = repo.signUp("Daniel Mota", "motaplay", "mota@novachat.dev", "NovaChat2026").getOrThrow()
+        val convId = repo.getOrCreateDirectConversation(daniel, repo.anaProfile).getOrThrow()
+        repo.simulateIncomingConversationMessage(convId, daniel.uid, "Oi Ana, chegou a notificação?")
+        testScheduler.runCurrent()
+
+        assertEquals(1, vm.uiState.value.totalUnreadCount)
+        assertNotNull(vm.uiState.value.incomingBanner)
+        assertEquals("Oi Ana, chegou a notificação?", vm.uiState.value.incomingBanner?.preview)
+
+        // Opening the conversation clears unread count & banner
+        vm.openConversation(convId)
+        testScheduler.runCurrent()
+        assertEquals(0, vm.uiState.value.totalUnreadCount)
+        assertNull(vm.uiState.value.incomingBanner)
+
+        // Simulate incoming video call ringing for Ana
+        repo.createCall(daniel, repo.anaProfile.uid, repo.anaProfile.displayName, CallMediaType.VIDEO)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.activeCall)
+        assertEquals(com.novachat.model.CallPhase.INCOMING_RINGING, vm.uiState.value.activeCall?.phase)
+        assertTrue(vm.uiState.value.activeCall?.isIncoming == true)
+
+        // Declining incoming call clears overlay and updates status
+        vm.declineIncomingCall()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.activeCall)
+    }
 }
 
 private class FakeNovaRepository : NovaRepository {
-    private val ana = UserProfile(
+    val anaProfile = UserProfile(
         uid = "uid_ana",
         displayName = "Ana Souza",
         handle = "ana_souza",
@@ -291,12 +330,25 @@ private class FakeNovaRepository : NovaRepository {
     )
 
     private val passwords = mutableMapOf("ana@novachat.dev" to "SenhaForte123")
-    private val usersFlow = MutableStateFlow(listOf(ana))
+    private val usersFlow = MutableStateFlow(listOf(anaProfile))
     private val convsFlow = MutableStateFlow<List<ConversationRecord>>(emptyList())
     private val msgsFlow = MutableStateFlow<Map<String, List<MessageRecord>>>(emptyMap())
     private val statusesFlow = MutableStateFlow<List<StatusRecord>>(emptyList())
     private val callsFlow = MutableStateFlow<List<CallHistoryRecord>>(emptyList())
+    private val signalsFlow = MutableStateFlow<List<com.novachat.data.CallSignalRecord>>(emptyList())
     private var session: AuthSession? = null
+
+    fun simulateIncomingConversationMessage(convId: String, senderUid: String, text: String) {
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id == convId) {
+                c.copy(
+                    lastMessageText = text,
+                    lastMessageSenderId = senderUid,
+                    lastMessageAt = System.currentTimeMillis() + 5000L
+                )
+            } else c
+        }
+    }
 
     override fun currentSession(): AuthSession? = session
 
@@ -467,7 +519,62 @@ private class FakeNovaRepository : NovaRepository {
         return Result.success(Unit)
     }
 
-    override fun observeCalls(uid: String): Flow<List<CallHistoryRecord>> = callsFlow
-    override suspend fun createCall(me: UserProfile, calleeUid: String, calleeName: String, mediaType: CallMediaType): Result<String> = Result.success("call_1")
-    override suspend fun endCall(callId: String): Result<Unit> = Result.success(Unit)
+    override fun observeCalls(uid: String): Flow<List<CallHistoryRecord>> =
+        callsFlow.map { list -> list.filter { uid in it.participantIds } }
+
+    override suspend fun createCall(me: UserProfile, calleeUid: String, calleeName: String, mediaType: CallMediaType): Result<String> {
+        val id = "call_${callsFlow.value.size + 1}"
+        callsFlow.value = listOf(
+            CallHistoryRecord(
+                id = id,
+                callerUid = me.uid,
+                callerName = me.displayName,
+                calleeUid = calleeUid,
+                calleeName = calleeName,
+                participantIds = listOf(me.uid, calleeUid),
+                mediaType = mediaType,
+                status = "RINGING",
+                createdAt = System.currentTimeMillis()
+            )
+        ) + callsFlow.value
+        return Result.success(id)
+    }
+
+    override suspend fun updateCallStatus(callId: String, status: String): Result<Unit> {
+        callsFlow.value = callsFlow.value.map { if (it.id == callId) it.copy(status = status) else it }
+        return Result.success(Unit)
+    }
+
+    override suspend fun endCall(callId: String): Result<Unit> = updateCallStatus(callId, "ENDED")
+
+    override fun observeCallSignals(conversationId: String, callId: String): Flow<List<com.novachat.data.CallSignalRecord>> =
+        signalsFlow.map { list -> list.filter { it.callId == callId } }
+
+    override suspend fun sendCallSignal(
+        conversationId: String,
+        me: UserProfile,
+        callId: String,
+        signalType: String,
+        sdp: String?,
+        iceMid: String?,
+        iceIndex: Int?,
+        iceCandidate: String?
+    ): Result<Unit> {
+        val rec = com.novachat.data.CallSignalRecord(
+            id = "sig_${signalsFlow.value.size + 1}",
+            callId = callId,
+            senderId = me.uid,
+            signalType = signalType,
+            sdp = sdp,
+            iceMid = iceMid,
+            iceIndex = iceIndex,
+            iceCandidate = iceCandidate
+        )
+        signalsFlow.value = signalsFlow.value + rec
+        return Result.success(Unit)
+    }
+
+    override suspend fun cleanupCallSignals(conversationId: String, callId: String, myUid: String) {
+        signalsFlow.value = signalsFlow.value.filterNot { it.callId == callId && it.senderId == myUid }
+    }
 }

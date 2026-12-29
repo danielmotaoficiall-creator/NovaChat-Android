@@ -258,13 +258,27 @@ data class SharedLink(
     val dateLabel: String
 )
 
+enum class CallPhase {
+    OUTGOING_RINGING,
+    INCOMING_RINGING,
+    CONNECTING,
+    CONNECTED
+}
+
 @Immutable
 data class ActiveCallOverlay(
+    val callId: String = "",
+    val conversationId: String = "",
+    val remoteUid: String = "",
     val name: String,
     val avatar: AvatarStyle,
     val mediaType: CallMediaType,
+    val phase: CallPhase = CallPhase.OUTGOING_RINGING,
+    val isIncoming: Boolean = false,
+    val connectedAtMs: Long = 0L,
     val muted: Boolean = false,
-    val speakerOn: Boolean = false
+    val speakerOn: Boolean = false,
+    val cameraEnabled: Boolean = true
 )
 
 @Immutable
