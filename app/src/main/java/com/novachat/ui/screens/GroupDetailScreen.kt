@@ -118,7 +118,7 @@ fun GroupDetailScreen(
                     Text(group.name, style = MaterialTheme.typography.headlineSmall, color = colors.text1)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Grupo · ${group.members.size} membros · Protegido no Firestore",
+                        "Grupo · ${group.members.size} membros · Privado",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.text3
                     )

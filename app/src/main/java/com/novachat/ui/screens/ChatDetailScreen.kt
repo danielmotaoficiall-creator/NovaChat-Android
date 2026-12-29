@@ -254,7 +254,7 @@ fun ChatDetailScreen(
                                 border = BorderStroke(1.dp, colors.border)
                             ) {
                                 Text(
-                                    text = "Sincronizado via Firestore com controle de acesso",
+                                    text = "Conversa privada no NovaChat",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.text3,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)

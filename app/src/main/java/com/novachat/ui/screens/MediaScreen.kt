@@ -154,7 +154,7 @@ fun MediaScreen(
                                 if (uiState.mediaTab == "Links") {
                                     "Links enviados nas mensagens desta conversa aparecem aqui automaticamente."
                                 } else {
-                                    "Envio de arquivos binários requer Firebase Storage habilitado no projeto."
+                                    "Fotos, vídeos e documentos compartilhados aparecerão aqui em breve."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.text3,

@@ -194,7 +194,7 @@ fun SignupOtpScreen(
                             Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.online, modifier = Modifier.size(14.dp))
                         }
                         Text(
-                            text = if (uiState.isSignupHandleValid) "formato válido (unicidade verificada no servidor)" else "mín. 3 chars (a-z, 0-9, _ ou .)",
+                            text = if (uiState.isSignupHandleValid) "formato válido" else "mín. 3 chars (a-z, 0-9, _ ou .)",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (uiState.isSignupHandleValid) colors.online else colors.coral
                         )

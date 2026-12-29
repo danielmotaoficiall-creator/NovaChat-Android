@@ -119,7 +119,7 @@ fun WelcomeScreen(
                     border = BorderStroke(1.dp, colors.border)
                 ) {
                     Text(
-                        text = "Autenticação Firebase",
+                        text = "NovaChat",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.text2,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -161,7 +161,7 @@ fun WelcomeScreen(
                     color = colors.text1
                 )
                 Text(
-                    text = "Entre com sua conta verificada para conversar em tempo real com proteção no servidor.",
+                    text = "Entre na sua conta para conversar em tempo real com privacidade.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.text2
                 )

@@ -330,8 +330,8 @@ fun ProfileHubScreen(
                                     }
                                 }
                                 Column {
-                                    Text("Proteção Firebase + Regras Rígidas", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                    Text("Autenticação e permissão de chat validadas no servidor", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                                    Text("Privacidade e Segurança", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                    Text("Sua conta e suas conversas estão protegidas", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                                 }
                             }
                             HorizontalDivider(color = colors.border)

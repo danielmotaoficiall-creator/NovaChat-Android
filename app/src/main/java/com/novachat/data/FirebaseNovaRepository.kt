@@ -582,17 +582,17 @@ class FirebaseNovaRepository(
             is FirebaseAuthInvalidCredentialsException -> "E-mail ou senha incorretos."
             is FirebaseAuthException -> when (t.errorCode) {
                 "ERROR_TOO_MANY_REQUESTS" -> "Muitas tentativas. Aguarde alguns minutos e tente novamente."
-                "ERROR_OPERATION_NOT_ALLOWED" -> "Ative E-mail/senha no Firebase Console (Authentication > Sign-in method)."
-                else -> "Falha na autenticação (${t.errorCode})."
+                "ERROR_OPERATION_NOT_ALLOWED" -> "O acesso por e-mail e senha está temporariamente indisponível."
+                else -> "Não foi possível entrar agora. Tente novamente."
             }
             is FirebaseFirestoreException -> when (t.code) {
                 FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                    "Permissão negada no Firestore. Publique o arquivo firestore.rules no Firebase Console."
+                    "Você não tem permissão para realizar esta ação."
                 FirebaseFirestoreException.Code.UNAVAILABLE ->
-                    "Servidor indisponível no momento. Tente novamente."
-                else -> "Erro ao sincronizar dados (${t.code.name})."
+                    "Serviço temporariamente indisponível. Tente novamente em instantes."
+                else -> "Não foi possível concluir a operação. Tente novamente."
             }
-            else -> t.message ?: "Erro inesperado. Tente novamente."
+            else -> "Erro inesperado. Tente novamente."
         }
     }
 }
