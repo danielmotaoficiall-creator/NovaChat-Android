@@ -44,7 +44,8 @@ enum class MessageType {
     VIDEO,
     AUDIO,
     DOCUMENT,
-    CONTACT
+    CONTACT,
+    POLL
 }
 
 enum class ArtKind(val label: String) {
@@ -161,6 +162,26 @@ data class ReplyReference(
 )
 
 @Immutable
+data class PollOptionUi(
+    val index: Int,
+    val text: String,
+    val voteCount: Int,
+    val votedByMe: Boolean,
+    val fraction: Float
+)
+
+@Immutable
+data class StarredMessageItem(
+    val conversationId: String,
+    val chatName: String,
+    val messageId: String,
+    val senderName: String,
+    val text: String,
+    val timeLabel: String,
+    val starredAtMs: Long
+)
+
+@Immutable
 data class ChatMessage(
     val id: String,
     val fromMe: Boolean,
@@ -187,6 +208,10 @@ data class ChatMessage(
     val reaction: String? = null,
     val reactionCount: Int = 0,
     val likedByMe: Boolean = false,
+    val isStarred: Boolean = false,
+    val pollOptions: List<PollOptionUi> = emptyList(),
+    val pollAllowMultiple: Boolean = false,
+    val pollTotalVotes: Int = 0,
     val replyTo: ReplyReference? = null,
     val expiresAtMs: Long = 0L
 ) {
@@ -219,6 +244,10 @@ data class ChatMessage(
             reaction == other.reaction &&
             reactionCount == other.reactionCount &&
             likedByMe == other.likedByMe &&
+            isStarred == other.isStarred &&
+            pollOptions == other.pollOptions &&
+            pollAllowMultiple == other.pollAllowMultiple &&
+            pollTotalVotes == other.pollTotalVotes &&
             replyTo == other.replyTo &&
             expiresAtMs == other.expiresAtMs &&
             (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
@@ -239,6 +268,9 @@ data class ChatMessage(
         result = 31 * result + (reaction?.hashCode() ?: 0)
         result = 31 * result + reactionCount
         result = 31 * result + likedByMe.hashCode()
+        result = 31 * result + isStarred.hashCode()
+        result = 31 * result + pollOptions.hashCode()
+        result = 31 * result + pollTotalVotes
         result = 31 * result + expiresAtMs.hashCode()
         result = 31 * result + (mediaBytes?.size ?: 0)
         result = 31 * result + (mediaThumbBytes?.size ?: 0)
@@ -260,6 +292,7 @@ data class ChatThread(
     val typing: Boolean = false,
     val typingLabel: String? = null,
     val preview: String,
+    val draftText: String? = null,
     val lastFromMe: Boolean = false,
     val lastFromMeRead: Boolean = false,
     val isPinned: Boolean = false,

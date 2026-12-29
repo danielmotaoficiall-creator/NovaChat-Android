@@ -29,7 +29,7 @@ allow update:if (i(r())&&k(d(),r(),['lastMessageText','lastMessageSenderId','las
 match /messages/{m}{
 allow read:if p(c);
 allow create:if p(c)&&d().id==m&&d().senderId==u()&&s(d().text,1,4000);
-allow update:if p(c)&&((k(d(),r(),['reactions'])&&k(d().reactions,r().reactions,[u()]))||(r().senderId==u()&&k(d(),r(),['text','editedAt'])&&s(d().text,1,4000)));
+allow update:if p(c)&&((k(d(),r(),['reactions'])&&k(d().reactions,r().reactions,[u()]))||(k(d(),r(),['pollVotes'])&&(('pollVotes' in r()&&k(d().pollVotes,r().pollVotes,[u()]))||(!('pollVotes' in r())&&d().pollVotes.keys().hasOnly([u()]))))||(r().senderId==u()&&k(d(),r(),['text','editedAt'])&&s(d().text,1,4000)));
 allow delete:if p(c)&&r().senderId==u();
 }
 }

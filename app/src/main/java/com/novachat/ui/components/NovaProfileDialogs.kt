@@ -726,6 +726,7 @@ fun ShareMessageDialog(
         MessageType.AUDIO -> "🎤 Áudio (${NovaMediaHelper.formatDuration(message.mediaDurationMs)})"
         MessageType.DOCUMENT -> "📄 ${message.mediaFileName ?: "Documento"}"
         MessageType.CONTACT -> "👤 Contato: ${message.contactName ?: "Contato"}"
+        MessageType.POLL -> "📊 Enquete: ${message.text}"
         MessageType.TEXT -> message.text
     }
 

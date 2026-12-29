@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -84,7 +85,8 @@ fun AttachmentPickerDialog(
     onCameraVideo: () -> Unit,
     onDocumentPick: () -> Unit,
     onVoiceRecord: () -> Unit,
-    onContactPick: () -> Unit
+    onContactPick: () -> Unit,
+    onCreatePoll: () -> Unit = {}
 ) {
     val colors = NovaTheme.colors
     Dialog(onDismissRequest = onDismiss) {
@@ -171,21 +173,41 @@ fun AttachmentPickerDialog(
 
                 HorizontalDivider(color = colors.border)
 
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onDismiss(); onCameraVideo() },
-                    color = colors.surface2,
-                    border = BorderStroke(1.dp, colors.border)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onDismiss(); onCreatePoll() },
+                        color = colors.accentSoft,
+                        border = BorderStroke(1.dp, colors.accent)
                     ) {
-                        Icon(Icons.Rounded.Videocam, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(20.dp))
-                        Text("Gravar vídeo com a câmera agora", style = MaterialTheme.typography.labelLarge, color = colors.text1)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Poll, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(20.dp))
+                            Text("Criar enquete interativa", style = MaterialTheme.typography.labelLarge, color = colors.text1)
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onDismiss(); onCameraVideo() },
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(20.dp))
+                            Text("Gravar vídeo com a câmera agora", style = MaterialTheme.typography.labelLarge, color = colors.text1)
+                        }
                     }
                 }
             }
@@ -433,6 +455,7 @@ fun RichMessageContent(
     onSeekAudio: (ChatMessage, Float) -> Unit = { _, _ -> },
     onOpenDocument: (ChatMessage) -> Unit,
     onContactAction: (ChatMessage) -> Unit,
+    onVotePoll: (messageId: String, optionIndex: Int, allowMultiple: Boolean) -> Unit = { _, _, _ -> },
     onDoubleTapLike: () -> Unit = {},
     onLongPressActions: () -> Unit = {}
 ) {
@@ -799,6 +822,15 @@ fun RichMessageContent(
                     }
                 }
             }
+        }
+
+        MessageType.POLL -> {
+            PollMessageContent(
+                msg = msg,
+                primaryTextColor = primaryTextColor,
+                secondaryTextColor = secondaryTextColor,
+                onVote = { optIdx -> onVotePoll(msg.id, optIdx, msg.pollAllowMultiple) }
+            )
         }
 
         MessageType.TEXT -> {

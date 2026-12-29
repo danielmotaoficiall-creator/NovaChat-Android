@@ -831,6 +831,101 @@ class NovaChatViewModelTest {
         assertEquals(visibleBefore, vm.uiState.value.activeChat!!.messages.size)
         assertFalse(vm.uiState.value.activeChat!!.messages.any { it.text == "Mensagem antiga expirada" })
     }
+
+    @Test
+    fun packFourPollsStarredMessagesAndAutoDraftsWorkEndToEnd() = runTest {
+        val repo = FakeNovaRepository()
+        val bruno = repo.signUp("Bruno Lima", "bruno_l", "bruno@novachat.dev", "NovaChat2026").getOrThrow()
+        val carla = repo.signUp("Carla Dias", "carla_d", "carla@novachat.dev", "NovaChat2026").getOrThrow()
+        repo.signOut()
+
+        val vm = NovaChatViewModel(repo)
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        vm.findAndOpenChatByHandle("carla_d") {}
+        advanceUntilIdle()
+        val carlaConvId = vm.uiState.value.activeChatId
+
+        vm.findAndOpenChatByHandle("bruno_l") {}
+        advanceUntilIdle()
+        val brunoConvId = vm.uiState.value.activeChatId
+
+        // 1. Single-choice poll: create, vote, switch vote, peer vote
+        var pollSent = false
+        vm.sendPoll("Qual dia da reunião?", listOf("Segunda", "Quarta", "Sexta"), allowMultiple = false) {
+            pollSent = true
+        }
+        advanceUntilIdle()
+        assertTrue(pollSent)
+        val singlePoll = vm.uiState.value.activeChat!!.messages.last()
+        assertEquals(com.novachat.model.MessageType.POLL, singlePoll.type)
+        assertEquals(3, singlePoll.pollOptions.size)
+        assertEquals(0, singlePoll.pollTotalVotes)
+
+        vm.votePoll(singlePoll.id, optionIndex = 0, allowMultiple = false)
+        advanceUntilIdle()
+        val afterAnaVote = vm.uiState.value.activeChat!!.messages.last()
+        assertEquals(1, afterAnaVote.pollTotalVotes)
+        assertTrue(afterAnaVote.pollOptions[0].votedByMe)
+        assertEquals(1, afterAnaVote.pollOptions[0].voteCount)
+
+        // Switching vote in single-choice removes previous selection
+        vm.votePoll(singlePoll.id, optionIndex = 2, allowMultiple = false)
+        advanceUntilIdle()
+        val afterSwitch = vm.uiState.value.activeChat!!.messages.last()
+        assertFalse(afterSwitch.pollOptions[0].votedByMe)
+        assertTrue(afterSwitch.pollOptions[2].votedByMe)
+
+        // Peer votes on option 0 -> 2 voters total, 50%/50%
+        repo.votePoll(brunoConvId, singlePoll.id, bruno.uid, optionIndex = 0, allowMultiple = false)
+        advanceUntilIdle()
+        val afterPeerVote = vm.uiState.value.activeChat!!.messages.last()
+        assertEquals(2, afterPeerVote.pollTotalVotes)
+        assertEquals(0.5f, afterPeerVote.pollOptions[0].fraction, 0.01f)
+        assertEquals(0.5f, afterPeerVote.pollOptions[2].fraction, 0.01f)
+
+        // 2. Multi-choice poll allows selecting 2 options simultaneously
+        vm.sendPoll("Quais recursos você mais gostou?", listOf("Enquetes", "Favoritas", "Rascunhos"), allowMultiple = true)
+        advanceUntilIdle()
+        val multiPoll = vm.uiState.value.activeChat!!.messages.last()
+        vm.votePoll(multiPoll.id, optionIndex = 0, allowMultiple = true)
+        vm.votePoll(multiPoll.id, optionIndex = 1, allowMultiple = true)
+        advanceUntilIdle()
+        val afterMulti = vm.uiState.value.activeChat!!.messages.last()
+        assertTrue(afterMulti.pollOptions[0].votedByMe)
+        assertTrue(afterMulti.pollOptions[1].votedByMe)
+        assertFalse(afterMulti.pollOptions[2].votedByMe)
+
+        // 3. Star and unstar messages
+        vm.toggleStarMessage(afterMulti)
+        assertEquals(1, vm.uiState.value.starredMessages.size)
+        assertTrue(vm.uiState.value.activeChat!!.messages.last().isStarred)
+
+        vm.unstarMessage(afterMulti.id)
+        assertTrue(vm.uiState.value.starredMessages.isEmpty())
+        assertFalse(vm.uiState.value.activeChat!!.messages.last().isStarred)
+
+        // 4. Auto-drafts saved per chat, shown in chat list, restored on return, cleared on send
+        vm.updateComposerText("Rascunho importante pro Bruno")
+        assertEquals("Rascunho importante pro Bruno", vm.uiState.value.chats.first { it.id == brunoConvId }.draftText)
+
+        vm.openConversation(carlaConvId)
+        advanceUntilIdle()
+        assertEquals("", vm.uiState.value.composerText)
+        assertEquals("Rascunho importante pro Bruno", vm.uiState.value.chats.first { it.id == brunoConvId }.draftText)
+
+        vm.openConversation(brunoConvId)
+        advanceUntilIdle()
+        assertEquals("Rascunho importante pro Bruno", vm.uiState.value.composerText)
+
+        vm.sendMessage()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.chats.first { it.id == brunoConvId }.draftText)
+        assertEquals(carla.uid, vm.uiState.value.allUsers.first { it.uid == carla.uid }.uid)
+    }
 }
 
 private class FakeNovaRepository : NovaRepository {
@@ -1232,6 +1327,64 @@ private class FakeNovaRepository : NovaRepository {
             createdAt = 5_000L + cur.size
         )
         msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))
+        return Result.success(Unit)
+    }
+
+    override suspend fun sendPollMessage(
+        conversationId: String,
+        me: UserProfile,
+        question: String,
+        options: List<String>,
+        allowMultiple: Boolean,
+        expiresAt: Long
+    ): Result<Unit> {
+        val cur = msgsFlow.value[conversationId].orEmpty()
+        val ts = 5_000L + cur.size
+        val msg = MessageRecord(
+            id = "msg_poll_${cur.size + 1}",
+            senderId = me.uid,
+            senderName = me.displayName,
+            text = question.trim(),
+            messageType = com.novachat.model.MessageType.POLL,
+            pollOptions = options,
+            pollAllowMultiple = allowMultiple,
+            pollVotes = emptyMap(),
+            expiresAt = expiresAt,
+            createdAt = ts
+        )
+        msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))
+        convsFlow.value = convsFlow.value.map { c ->
+            if (c.id != conversationId) c else c.copy(
+                lastMessageText = "📊 Enquete: ${question.trim()}",
+                lastMessageSenderId = me.uid,
+                lastMessageAt = ts
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun votePoll(
+        conversationId: String,
+        messageId: String,
+        uid: String,
+        optionIndex: Int,
+        allowMultiple: Boolean
+    ): Result<Unit> {
+        val cur = msgsFlow.value[conversationId].orEmpty().map { m ->
+            if (m.id != messageId) m else {
+                val votes = m.pollVotes.toMutableMap()
+                val existing = votes[uid].orEmpty()
+                val next = if (allowMultiple) {
+                    if (optionIndex in existing) existing.filterNot { it == optionIndex }
+                    else (existing + optionIndex).distinct().sorted()
+                } else {
+                    if (optionIndex in existing) emptyList() else listOf(optionIndex)
+                }
+                if (next.isEmpty()) votes.remove(uid) else votes[uid] = next
+                m.copy(pollVotes = votes)
+            }
+        }
+        msgsFlow.value = msgsFlow.value + (conversationId to cur)
         return Result.success(Unit)
     }
 

@@ -92,6 +92,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
 
     var pendingCall by remember { mutableStateOf<PendingOutgoingCall?>(null) }
     var pendingAcceptIncoming by remember { mutableStateOf(false) }
+    var showStarredMessagesDialog by remember { mutableStateOf(false) }
 
     val callPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -237,6 +238,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onOpenAddByHandle = { viewModel.setAddByHandleDialogOpen(true) },
                     onOpenCreateGroup = { viewModel.setCreateGroupDialogOpen(true) },
                     onOpenJoinGroup = { viewModel.setJoinGroupDialogOpen(true) },
+                    onOpenStarredMessages = { showStarredMessagesDialog = true },
                     onCycleTheme = viewModel::cycleThemeMode,
                     onSelectFilter = viewModel::setChatFilter,
                     onToggleShowArchived = viewModel::setShowArchivedChats,
@@ -279,6 +281,9 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onSetMuteOption = viewModel::setConversationMuted,
                     onToggleBlockUser = viewModel::toggleBlockUser,
                     onSetDisappearingTimer = viewModel::setDisappearingTimer,
+                    onSendPoll = viewModel::sendPoll,
+                    onVotePoll = viewModel::votePoll,
+                    onToggleStarMessage = viewModel::toggleStarMessage,
                     onStartCall = { type ->
                         val chat = uiState.activeChat ?: return@ChatDetailScreen
                         val conv = uiState.conversations.firstOrNull { it.id == chat.id }
@@ -497,6 +502,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     onSetAvatarVisibility = viewModel::setAvatarVisibility,
                     onSetBlockScreenshots = viewModel::setBlockScreenshots,
                     onToggleBlockUser = viewModel::toggleBlockUser,
+                    onOpenStarredMessages = { showStarredMessagesDialog = true },
                     onShowMessage = viewModel::showSnackbar,
                     onSignOut = {
                         viewModel.signOut {
@@ -567,6 +573,24 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         navController.navigate(NovaRoutes.CHAT_DETAIL)
                     }
                 }
+            )
+        }
+
+        if (showStarredMessagesDialog) {
+            com.novachat.ui.components.StarredMessagesDialog(
+                items = uiState.starredMessages,
+                onOpenChat = { convId ->
+                    viewModel.openConversation(convId)
+                    navController.navigate(NovaRoutes.CHAT_DETAIL) {
+                        launchSingleTop = true
+                    }
+                },
+                onCopyText = { txt ->
+                    clipboard.setText(AnnotatedString(txt))
+                    viewModel.showSnackbar("Mensagem copiada!")
+                },
+                onUnstar = viewModel::unstarMessage,
+                onDismiss = { showStarredMessagesDialog = false }
             )
         }
 

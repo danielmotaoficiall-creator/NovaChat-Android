@@ -1,6 +1,7 @@
 package com.novachat.data
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class LocalPinnedMessage(
@@ -157,6 +158,75 @@ class NovaChatPrefsStore(context: Context) {
         prefs.edit().putString(key(uid, "pinned_msgs"), root.toString()).apply()
     }
 
+    fun loadStarredMessages(uid: String): List<com.novachat.model.StarredMessageItem> {
+        if (uid.isBlank()) return emptyList()
+        val raw = prefs.getString(key(uid, "starred_msgs"), null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<com.novachat.model.StarredMessageItem>()
+            for (idx in 0 until arr.length()) {
+                val obj = arr.optJSONObject(idx) ?: continue
+                val msgId = obj.optString("msgId")
+                val convId = obj.optString("convId")
+                if (msgId.isNotBlank() && convId.isNotBlank()) {
+                    out += com.novachat.model.StarredMessageItem(
+                        conversationId = convId,
+                        chatName = obj.optString("chatName", "Conversa"),
+                        messageId = msgId,
+                        senderName = obj.optString("sender", "Contato"),
+                        text = obj.optString("text"),
+                        timeLabel = obj.optString("time"),
+                        starredAtMs = obj.optLong("at", 0L)
+                    )
+                }
+            }
+            out.sortedByDescending { it.starredAtMs }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveStarredMessages(uid: String, items: List<com.novachat.model.StarredMessageItem>) {
+        if (uid.isBlank()) return
+        val arr = JSONArray()
+        items.take(200).forEach { item ->
+            arr.put(
+                JSONObject()
+                    .put("convId", item.conversationId)
+                    .put("chatName", item.chatName.take(60))
+                    .put("msgId", item.messageId)
+                    .put("sender", item.senderName.take(60))
+                    .put("text", item.text.take(400))
+                    .put("time", item.timeLabel)
+                    .put("at", item.starredAtMs)
+            )
+        }
+        prefs.edit().putString(key(uid, "starred_msgs"), arr.toString()).apply()
+    }
+
+    fun loadDrafts(uid: String): Map<String, String> {
+        if (uid.isBlank()) return emptyMap()
+        val raw = prefs.getString(key(uid, "drafts"), null) ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, String>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val convId = keys.next()
+                val text = root.optString(convId)
+                if (text.isNotBlank()) out[convId] = text
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveDrafts(uid: String, drafts: Map<String, String>) {
+        if (uid.isBlank()) return
+        val root = JSONObject()
+        drafts.forEach { (convId, text) ->
+            if (text.isNotBlank()) root.put(convId, text.take(1000))
+        }
+        prefs.edit().putString(key(uid, "drafts"), root.toString()).apply()
+    }
+
     fun clearForUser(uid: String) {
         if (uid.isBlank()) return
         prefs.edit()
@@ -176,6 +246,8 @@ class NovaChatPrefsStore(context: Context) {
             .remove(key(uid, "priv_avatar_vis"))
             .remove(key(uid, "priv_flag_secure"))
             .remove(key(uid, "disappearing_timers"))
+            .remove(key(uid, "starred_msgs"))
+            .remove(key(uid, "drafts"))
             .apply()
     }
 

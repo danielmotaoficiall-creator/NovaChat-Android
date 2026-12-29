@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -120,6 +121,7 @@ fun ProfileHubScreen(
     onSetAvatarVisibility: (AvatarVisibility) -> Unit,
     onSetBlockScreenshots: (Boolean) -> Unit,
     onToggleBlockUser: (targetUid: String, displayName: String) -> Unit,
+    onOpenStarredMessages: () -> Unit,
     onShowMessage: (String) -> Unit,
     onSignOut: () -> Unit,
     onDeleteAccount: (password: String) -> Unit
@@ -981,6 +983,49 @@ fun ProfileHubScreen(
                                     modifier = Modifier.padding(horizontal = 8.dp)
                                 )
                             }
+
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(horizontal = 16.dp))
+
+                            // 8. Starred / Saved Messages
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenStarredMessages() }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(shape = CircleShape, color = colors.surface2, modifier = Modifier.size(40.dp)) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column {
+                                        Text("Mensagens favoritas", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                                        Text(
+                                            text = when (uiState.starredMessages.size) {
+                                                0 -> "Nenhuma mensagem salva ainda"
+                                                1 -> "1 mensagem salva · Toque para abrir"
+                                                else -> "${uiState.starredMessages.size} mensagens salvas · Toque para abrir"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.text3
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = uiState.starredMessages.size.toString(),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (uiState.starredMessages.isNotEmpty()) Color(0xFFF59E0B) else colors.text3,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1023,7 +1068,7 @@ fun ProfileHubScreen(
                                 }
                                 Column {
                                     Text("Idioma", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                    Text("Português (Brasil) · NovaChat v2.10", style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                                    Text("Português (Brasil) · NovaChat v2.11", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                                 }
                             }
                         }

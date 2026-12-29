@@ -162,6 +162,9 @@ data class MessageRecord(
     val replyToSender: String? = null,
     val replyToPreview: String? = null,
     val reactions: Map<String, String> = emptyMap(),
+    val pollOptions: List<String> = emptyList(),
+    val pollAllowMultiple: Boolean = false,
+    val pollVotes: Map<String, List<Int>> = emptyMap(),
     val editedAt: Long = 0L,
     val expiresAt: Long = 0L,
     val createdAt: Long
@@ -185,6 +188,9 @@ data class MessageRecord(
             contactPhone == other.contactPhone &&
             replyToId == other.replyToId &&
             reactions == other.reactions &&
+            pollOptions == other.pollOptions &&
+            pollAllowMultiple == other.pollAllowMultiple &&
+            pollVotes == other.pollVotes &&
             editedAt == other.editedAt &&
             expiresAt == other.expiresAt &&
             createdAt == other.createdAt &&
@@ -197,6 +203,8 @@ data class MessageRecord(
         result = 31 * result + text.hashCode()
         result = 31 * result + messageType.hashCode()
         result = 31 * result + reactions.hashCode()
+        result = 31 * result + pollOptions.hashCode()
+        result = 31 * result + pollVotes.hashCode()
         result = 31 * result + editedAt.hashCode()
         result = 31 * result + expiresAt.hashCode()
         result = 31 * result + createdAt.hashCode()
@@ -383,6 +391,21 @@ interface NovaRepository {
         payload: AttachmentPayload,
         replyTo: ReplyReference?,
         expiresAt: Long = 0L
+    ): Result<Unit>
+    suspend fun sendPollMessage(
+        conversationId: String,
+        me: UserProfile,
+        question: String,
+        options: List<String>,
+        allowMultiple: Boolean,
+        expiresAt: Long = 0L
+    ): Result<Unit>
+    suspend fun votePoll(
+        conversationId: String,
+        messageId: String,
+        uid: String,
+        optionIndex: Int,
+        allowMultiple: Boolean
     ): Result<Unit>
     suspend fun downloadMessageMedia(
         conversationId: String,

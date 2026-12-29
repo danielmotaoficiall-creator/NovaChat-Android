@@ -104,6 +104,8 @@ data class NovaUiState(
     val blockedUserIds: Set<String> = emptySet(),
     val localPinnedMessages: Map<String, LocalPinnedMessage> = emptyMap(),
     val localDisappearingTimers: Map<String, Long> = emptyMap(),
+    val starredMessages: List<com.novachat.model.StarredMessageItem> = emptyList(),
+    val draftsByChat: Map<String, String> = emptyMap(),
     val typingClockMs: Long = 0L,
     // App Lock (Biometric / PIN)
     val appLockEnabled: Boolean = false,
@@ -301,6 +303,7 @@ data class NovaUiState(
                         }
                     }
 
+                    val starredIds = starredMessages.map { it.messageId }.toSet()
                     val msgs = if (conv.id == activeChatId) {
                         activeMessages
                             .filter { it.expiresAt <= 0L || it.expiresAt > nowMs }
@@ -310,6 +313,23 @@ data class NovaUiState(
                                     allowReadCheckmarks && otherReadAt > 0L && m.createdAt > 0L && otherReadAt >= m.createdAt
                                 } else {
                                     true
+                                }
+                                val myVotes = m.pollVotes[userUid].orEmpty().toSet()
+                                val totalVoters = m.pollVotes.values.count { it.isNotEmpty() }
+                                val mappedPollOptions = if (m.messageType == MessageType.POLL && m.pollOptions.isNotEmpty()) {
+                                    m.pollOptions.mapIndexed { optIdx, label ->
+                                        val votesForOpt = m.pollVotes.values.count { optIdx in it }
+                                        val frac = if (totalVoters > 0) votesForOpt.toFloat() / totalVoters.toFloat() else 0f
+                                        com.novachat.model.PollOptionUi(
+                                            index = optIdx,
+                                            text = label,
+                                            voteCount = votesForOpt,
+                                            votedByMe = optIdx in myVotes,
+                                            fraction = frac.coerceIn(0f, 1f)
+                                        )
+                                    }
+                                } else {
+                                    emptyList()
                                 }
                                 ChatMessage(
                                     id = m.id,
@@ -338,6 +358,10 @@ data class NovaUiState(
                                     reaction = m.reactions[userUid] ?: m.reactions.values.firstOrNull(),
                                     reactionCount = m.reactions.size,
                                     likedByMe = m.reactions[userUid] == "❤️",
+                                    isStarred = m.id in starredIds,
+                                    pollOptions = mappedPollOptions,
+                                    pollAllowMultiple = m.pollAllowMultiple,
+                                    pollTotalVotes = totalVoters,
                                     replyTo = if (m.replyToId != null && m.replyToSender != null && m.replyToPreview != null) {
                                         ReplyReference(m.replyToId, m.replyToSender, m.replyToPreview)
                                     } else null,
@@ -368,6 +392,7 @@ data class NovaUiState(
                     val resolvedDisappearing = conv.disappearingSeconds.takeIf { it > 0L }
                         ?: localDisappearingTimers[conv.id]
                         ?: 0L
+                    val draft = draftsByChat[conv.id]?.takeIf { it.isNotBlank() }
 
                     ChatThread(
                         id = conv.id,
@@ -386,6 +411,7 @@ data class NovaUiState(
                         typing = typingLabel != null,
                         typingLabel = typingLabel,
                         preview = conv.lastMessageText.ifBlank { "Sem mensagens ainda" },
+                        draftText = draft,
                         lastFromMe = lastFromMe,
                         lastFromMeRead = lastFromMeRead,
                         isPinned = conv.id in pinnedChatIds,
@@ -670,6 +696,8 @@ class NovaChatViewModel(
         val savedBlocked = prefsStore?.loadBlockedUsers(uid).orEmpty()
         val savedPinnedMsgs = prefsStore?.loadPinnedMessages(uid).orEmpty()
         val savedDisappearing = prefsStore?.loadDisappearingTimers(uid).orEmpty()
+        val savedStarred = prefsStore?.loadStarredMessages(uid).orEmpty()
+        val savedDrafts = prefsStore?.loadDrafts(uid).orEmpty()
         val savedLock = prefsStore?.loadAppLock(uid) ?: com.novachat.data.LocalAppLockPrefs()
         val savedPrivacy = prefsStore?.loadPrivacy(uid) ?: com.novachat.data.LocalPrivacyPrefs()
         appLockPinHash = savedLock.pinHash
@@ -685,6 +713,8 @@ class NovaChatViewModel(
                 blockedUserIds = savedBlocked,
                 localPinnedMessages = savedPinnedMsgs,
                 localDisappearingTimers = savedDisappearing,
+                starredMessages = savedStarred,
+                draftsByChat = savedDrafts,
                 appLockEnabled = effectiveLockEnabled,
                 appLockHasPin = hasValidPin,
                 appLockBiometricEnabled = savedLock.biometricEnabled,
@@ -1539,16 +1569,42 @@ class NovaChatViewModel(
     // -------------------------------------------------------------------------
     // Conversations, Direct Chats & Real Groups
     // -------------------------------------------------------------------------
+    private fun saveDraftForConversation(conversationId: String, rawText: String) {
+        if (conversationId.isBlank()) return
+        val uid = _uiState.value.userUid
+        var updatedDrafts = emptyMap<String, String>()
+        _uiState.update { s ->
+            val next = s.draftsByChat.toMutableMap()
+            val trimmed = rawText.trim()
+            if (trimmed.isNotEmpty()) {
+                next[conversationId] = rawText.take(1000)
+            } else {
+                next.remove(conversationId)
+            }
+            updatedDrafts = next
+            s.copy(draftsByChat = next)
+        }
+        if (uid.isNotBlank()) {
+            prefsStore?.saveDrafts(uid, updatedDrafts)
+        }
+    }
+
     fun openConversation(conversationId: String) {
-        val prevConvId = _uiState.value.activeChatId
+        val currentState = _uiState.value
+        val prevConvId = currentState.activeChatId
         if (prevConvId.isNotBlank() && prevConvId != conversationId) {
             clearTypingIndicator(prevConvId)
+            if (!currentState.isEditingMessage) {
+                saveDraftForConversation(prevConvId, currentState.composerText)
+            }
         }
         val convLastAt = _uiState.value.conversations.firstOrNull { it.id == conversationId }?.lastMessageAt ?: 0L
+        val restoredDraft = _uiState.value.draftsByChat[conversationId].orEmpty()
         _uiState.update {
             it.copy(
                 activeChatId = conversationId,
                 activeMessages = emptyList(),
+                composerText = restoredDraft,
                 replyingTo = null,
                 editingMessageId = null,
                 editingOriginalText = null,
@@ -1570,9 +1626,13 @@ class NovaChatViewModel(
     }
 
     fun leaveActiveConversation() {
-        val convId = _uiState.value.activeChatId
+        val state = _uiState.value
+        val convId = state.activeChatId
         if (convId.isNotBlank()) {
             clearTypingIndicator(convId)
+            if (!state.isEditingMessage) {
+                saveDraftForConversation(convId, state.composerText)
+            }
         }
     }
 
@@ -2249,6 +2309,9 @@ class NovaChatViewModel(
         val state = _uiState.value
         val convId = state.activeChatId
         val uid = state.userUid
+        if (convId.isNotBlank() && !state.isEditingMessage) {
+            saveDraftForConversation(convId, text)
+        }
         if (convId.isBlank() || uid.isBlank() || state.isActiveDirectChatBlocked || state.isEditingMessage || !state.showTypingIndicator) return
 
         if (text.isBlank()) {
@@ -2344,6 +2407,7 @@ class NovaChatViewModel(
             MessageType.AUDIO -> "🎤 Áudio"
             MessageType.DOCUMENT -> "📄 ${message.mediaFileName ?: "Documento"}"
             MessageType.CONTACT -> "👤 ${message.contactName ?: "Contato"}"
+            MessageType.POLL -> "📊 ${message.text.trim()}"
         }.take(240)
 
         var updatedMap = emptyMap<String, LocalPinnedMessage>()
@@ -2380,6 +2444,122 @@ class NovaChatViewModel(
         }
     }
 
+    fun toggleStarMessage(message: ChatMessage) {
+        val state = _uiState.value
+        val uid = state.userUid
+        val convId = state.activeChatId
+        if (uid.isBlank() || convId.isBlank()) return
+        val chatName = state.activeChat?.name ?: "Conversa"
+        val sender = if (message.fromMe) "Você" else (message.senderName ?: chatName)
+        val summary = when (message.type) {
+            MessageType.TEXT -> message.text.trim()
+            MessageType.IMAGE -> message.text.ifBlank { "📷 Foto" }
+            MessageType.VIDEO -> message.text.ifBlank { "🎬 Vídeo" }
+            MessageType.AUDIO -> "🎤 Áudio (${message.audioDuration ?: "0:00"})"
+            MessageType.DOCUMENT -> "📄 ${message.mediaFileName ?: "Documento"}"
+            MessageType.CONTACT -> "👤 ${message.contactName ?: "Contato"}"
+            MessageType.POLL -> "📊 Enquete: ${message.text.trim()}"
+        }.take(400)
+
+        var nowStarred = false
+        var updatedList = emptyList<com.novachat.model.StarredMessageItem>()
+        _uiState.update { s ->
+            val exists = s.starredMessages.any { it.messageId == message.id }
+            val next = if (exists) {
+                nowStarred = false
+                s.starredMessages.filterNot { it.messageId == message.id }
+            } else {
+                nowStarred = true
+                listOf(
+                    com.novachat.model.StarredMessageItem(
+                        conversationId = convId,
+                        chatName = chatName,
+                        messageId = message.id,
+                        senderName = sender,
+                        text = summary,
+                        timeLabel = message.time,
+                        starredAtMs = System.currentTimeMillis()
+                    )
+                ) + s.starredMessages
+            }
+            updatedList = next
+            s.copy(starredMessages = next, activeReactionMessageId = null)
+        }
+        prefsStore?.saveStarredMessages(uid, updatedList)
+        showSnackbar(if (nowStarred) "Mensagem salva nas favoritas ⭐" else "Removida das favoritas")
+    }
+
+    fun unstarMessage(messageId: String) {
+        val uid = _uiState.value.userUid
+        if (uid.isBlank()) return
+        var updatedList = emptyList<com.novachat.model.StarredMessageItem>()
+        _uiState.update { s ->
+            val next = s.starredMessages.filterNot { it.messageId == messageId }
+            updatedList = next
+            s.copy(starredMessages = next)
+        }
+        prefsStore?.saveStarredMessages(uid, updatedList)
+        showSnackbar("Removida das favoritas")
+    }
+
+    fun sendPoll(
+        question: String,
+        options: List<String>,
+        allowMultiple: Boolean,
+        onSent: () -> Unit = {}
+    ) {
+        val state = _uiState.value
+        if (state.sendingMessage) return
+        val me = state.currentUser ?: return
+        val convId = state.activeChatId
+        if (convId.isBlank()) return
+        if (state.isActiveDirectChatBlocked) {
+            showSnackbar("Você bloqueou este contato. Desbloqueie para enviar enquetes.")
+            return
+        }
+        val cleanQuestion = question.trim()
+        val cleanOptions = options.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanQuestion.length < 2) {
+            showSnackbar("Digite uma pergunta para a enquete.")
+            return
+        }
+        if (cleanOptions.size < 2) {
+            showSnackbar("Adicione pelo menos 2 opções distintas.")
+            return
+        }
+        val expiresAt = computeExpiresAtForConversation(convId)
+        _uiState.update { it.copy(sendingMessage = true) }
+        viewModelScope.launch {
+            repository.sendPollMessage(convId, me, cleanQuestion, cleanOptions, allowMultiple, expiresAt).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(sendingMessage = false) }
+                    onSent()
+                    showSnackbar("Enquete enviada!")
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(sendingMessage = false) }
+                    showSnackbar(err.message ?: "Não foi possível enviar a enquete.")
+                }
+            )
+        }
+    }
+
+    fun votePoll(messageId: String, optionIndex: Int, allowMultiple: Boolean) {
+        val state = _uiState.value
+        val uid = state.userUid
+        val convId = state.activeChatId
+        if (uid.isBlank() || convId.isBlank() || messageId.isBlank()) return
+        if (state.isActiveDirectChatBlocked) {
+            showSnackbar("Desbloqueie o contato para interagir nesta conversa.")
+            return
+        }
+        viewModelScope.launch {
+            repository.votePoll(convId, messageId, uid, optionIndex, allowMultiple).onFailure { err ->
+                showSnackbar(err.message ?: "Não foi possível registrar seu voto.")
+            }
+        }
+    }
+
     fun forwardMessageToConversation(targetConversationId: String, msg: ChatMessage) {
         val me = _uiState.value.currentUser ?: return
         val sourceConvId = _uiState.value.activeChatId
@@ -2390,39 +2570,50 @@ class NovaChatViewModel(
             showSnackbar("Desbloqueie o contato para encaminhar mensagens.")
             return
         }
+        val expiresAt = computeExpiresAtForConversation(targetConversationId)
         _uiState.update { it.copy(activeReactionMessageId = null) }
         viewModelScope.launch {
-            val result = if (msg.type == MessageType.TEXT) {
-                repository.sendMessage(targetConversationId, me, msg.text, null)
-            } else {
-                val resolvedBytes = when {
-                    msg.mediaBytes != null && msg.mediaBytes.isNotEmpty() -> msg.mediaBytes
-                    msg.mediaChunkCount > 0 && sourceConvId.isNotBlank() ->
-                        repository.downloadMessageMedia(sourceConvId, msg.id, msg.mediaChunkCount).getOrNull()
-                    else -> null
-                }
-                if (msg.type != MessageType.CONTACT && (resolvedBytes == null || resolvedBytes.isEmpty())) {
-                    Result.failure(IllegalStateException("Não foi possível carregar o arquivo para encaminhar."))
-                } else {
-                    repository.sendAttachmentMessage(
-                        conversationId = targetConversationId,
-                        me = me,
-                        payload = AttachmentPayload(
-                            messageType = msg.type,
-                            caption = msg.text,
-                            mediaBytes = resolvedBytes,
-                            mediaThumbBytes = msg.mediaThumbBytes,
-                            mediaMime = msg.mediaMime,
-                            mediaFileName = msg.mediaFileName,
-                            mediaSizeBytes = msg.mediaSizeBytes,
-                            mediaDurationMs = msg.mediaDurationMs,
-                            contactUid = msg.contactUid,
-                            contactName = msg.contactName,
-                            contactHandle = msg.contactHandle,
-                            contactPhone = msg.contactPhone
-                        ),
-                        replyTo = null
-                    )
+            val result = when (msg.type) {
+                MessageType.TEXT -> repository.sendMessage(targetConversationId, me, msg.text, null, expiresAt)
+                MessageType.POLL -> repository.sendPollMessage(
+                    conversationId = targetConversationId,
+                    me = me,
+                    question = msg.text,
+                    options = msg.pollOptions.map { it.text },
+                    allowMultiple = msg.pollAllowMultiple,
+                    expiresAt = expiresAt
+                )
+                else -> {
+                    val resolvedBytes = when {
+                        msg.mediaBytes != null && msg.mediaBytes.isNotEmpty() -> msg.mediaBytes
+                        msg.mediaChunkCount > 0 && sourceConvId.isNotBlank() ->
+                            repository.downloadMessageMedia(sourceConvId, msg.id, msg.mediaChunkCount).getOrNull()
+                        else -> null
+                    }
+                    if (msg.type != MessageType.CONTACT && (resolvedBytes == null || resolvedBytes.isEmpty())) {
+                        Result.failure(IllegalStateException("Não foi possível carregar o arquivo para encaminhar."))
+                    } else {
+                        repository.sendAttachmentMessage(
+                            conversationId = targetConversationId,
+                            me = me,
+                            payload = AttachmentPayload(
+                                messageType = msg.type,
+                                caption = msg.text,
+                                mediaBytes = resolvedBytes,
+                                mediaThumbBytes = msg.mediaThumbBytes,
+                                mediaMime = msg.mediaMime,
+                                mediaFileName = msg.mediaFileName,
+                                mediaSizeBytes = msg.mediaSizeBytes,
+                                mediaDurationMs = msg.mediaDurationMs,
+                                contactUid = msg.contactUid,
+                                contactName = msg.contactName,
+                                contactHandle = msg.contactHandle,
+                                contactPhone = msg.contactPhone
+                            ),
+                            replyTo = null,
+                            expiresAt = expiresAt
+                        )
+                    }
                 }
             }
             result.fold(
@@ -2529,6 +2720,7 @@ class NovaChatViewModel(
         val replyRef = state.replyingTo
         val expiresAt = computeExpiresAtForConversation(convId)
         clearTypingIndicator(convId)
+        saveDraftForConversation(convId, "")
         _uiState.update { it.copy(composerText = "", replyingTo = null, sendingMessage = true) }
 
         viewModelScope.launch {
@@ -2564,6 +2756,7 @@ class NovaChatViewModel(
         val finalCaption = payload.caption.ifBlank { state.composerText.trim() }
         val finalPayload = payload.copy(caption = finalCaption)
         clearTypingIndicator(convId)
+        saveDraftForConversation(convId, "")
         _uiState.update { it.copy(composerText = "", replyingTo = null, sendingMessage = true) }
 
         viewModelScope.launch {

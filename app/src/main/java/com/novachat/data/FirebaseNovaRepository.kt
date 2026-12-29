@@ -878,6 +878,89 @@ class FirebaseNovaRepository(
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
+    override suspend fun sendPollMessage(
+        conversationId: String,
+        me: UserProfile,
+        question: String,
+        options: List<String>,
+        allowMultiple: Boolean,
+        expiresAt: Long
+    ): Result<Unit> = runCatching {
+        val cleanQuestion = question.trim().take(280)
+        val cleanOptions = options.map { it.trim().take(120) }.filter { it.isNotBlank() }.distinct().take(6)
+        if (cleanQuestion.length < 2) error("Digite uma pergunta para a enquete.")
+        if (cleanOptions.size < 2) error("Adicione pelo menos 2 opções para a enquete.")
+
+        val now = System.currentTimeMillis()
+        val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val convRef = db.collection("conversations").document(conversationId)
+        val msgRef = convRef.collection("messages").document(msgId)
+
+        val msgData = mutableMapOf<String, Any>(
+            "id" to msgId,
+            "senderId" to me.uid,
+            "senderName" to me.displayName,
+            "text" to cleanQuestion,
+            "messageType" to MessageType.POLL.name,
+            "pollOptions" to cleanOptions,
+            "pollAllowMultiple" to allowMultiple,
+            "pollVotes" to emptyMap<String, List<Long>>(),
+            "reactions" to emptyMap<String, String>(),
+            "createdAt" to now
+        )
+        if (expiresAt > 0L) {
+            msgData["expiresAt"] = expiresAt
+        }
+
+        val batch = db.batch()
+        batch.set(msgRef, msgData)
+        batch.update(
+            convRef,
+            mapOf(
+                "lastMessageText" to "📊 Enquete: $cleanQuestion".take(480),
+                "lastMessageSenderId" to me.uid,
+                "lastMessageAt" to now
+            )
+        )
+        batch.commit().await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun votePoll(
+        conversationId: String,
+        messageId: String,
+        uid: String,
+        optionIndex: Int,
+        allowMultiple: Boolean
+    ): Result<Unit> = runCatching {
+        val msgRef = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .document(messageId)
+        db.runTransaction { tx ->
+            val snap = tx.get(msgRef)
+            @Suppress("UNCHECKED_CAST")
+            val votes = (snap.get("pollVotes") as? Map<String, List<*>>)?.toMutableMap() ?: mutableMapOf()
+            val currentForUser = votes[uid]?.mapNotNull { (it as? Number)?.toInt() }?.toMutableList() ?: mutableListOf()
+            val nextForUser: List<Long> = if (allowMultiple) {
+                if (optionIndex in currentForUser) {
+                    currentForUser.filterNot { it == optionIndex }.map { it.toLong() }
+                } else {
+                    (currentForUser + optionIndex).distinct().sorted().map { it.toLong() }
+                }
+            } else {
+                if (optionIndex in currentForUser) emptyList() else listOf(optionIndex.toLong())
+            }
+            if (nextForUser.isEmpty()) {
+                votes.remove(uid)
+            } else {
+                votes[uid] = nextForUser
+            }
+            tx.update(msgRef, "pollVotes", votes)
+        }.await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
     override suspend fun downloadMessageMedia(
         conversationId: String,
         messageId: String,
@@ -907,6 +990,7 @@ class FirebaseNovaRepository(
         MessageType.AUDIO -> "🎤 Áudio (${NovaMediaHelper.formatDuration(payload.mediaDurationMs)})"
         MessageType.DOCUMENT -> "📄 ${payload.mediaFileName ?: "Documento"}"
         MessageType.CONTACT -> "👤 Contato: ${payload.contactName ?: "Contato"}"
+        MessageType.POLL -> "📊 Enquete: ${payload.caption.trim().ifBlank { "Enquete" }}"
         MessageType.TEXT -> payload.caption.trim().ifBlank { "Mensagem" }
     }
 
@@ -1362,6 +1446,13 @@ class FirebaseNovaRepository(
         val senderId = getString("senderId") ?: return null
         val text = getString("text") ?: return null
         val reactions = (get("reactions") as? Map<String, String>) ?: emptyMap()
+        val pollOptions = (get("pollOptions") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+        val pollAllowMultiple = getBoolean("pollAllowMultiple") ?: false
+        val pollVotes = (get("pollVotes") as? Map<*, *>)?.mapNotNull { (k, v) ->
+            val key = k as? String ?: return@mapNotNull null
+            val list = (v as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
+            key to list
+        }?.toMap().orEmpty()
         val msgType = runCatching {
             if (rawType.isNullOrBlank()) MessageType.TEXT else MessageType.valueOf(rawType)
         }.getOrDefault(MessageType.TEXT)
@@ -1386,6 +1477,9 @@ class FirebaseNovaRepository(
             replyToSender = getString("replyToSender"),
             replyToPreview = getString("replyToPreview"),
             reactions = reactions,
+            pollOptions = pollOptions,
+            pollAllowMultiple = pollAllowMultiple,
+            pollVotes = pollVotes,
             editedAt = getLong("editedAt") ?: 0L,
             expiresAt = getLong("expiresAt") ?: 0L,
             createdAt = getLong("createdAt") ?: 0L

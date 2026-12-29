@@ -57,6 +57,8 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Poll
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
@@ -69,12 +71,16 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -147,6 +153,9 @@ fun ChatDetailScreen(
     onSetMuteOption: (conversationId: String, muted: Boolean, summary: String) -> Unit,
     onToggleBlockUser: (targetUid: String, displayName: String) -> Unit,
     onSetDisappearingTimer: (conversationId: String, timer: com.novachat.model.DisappearingTimer) -> Unit,
+    onSendPoll: (question: String, options: List<String>, allowMultiple: Boolean, onSent: () -> Unit) -> Unit,
+    onVotePoll: (messageId: String, optionIndex: Int, allowMultiple: Boolean) -> Unit,
+    onToggleStarMessage: (ChatMessage) -> Unit,
     onStartCall: (CallMediaType) -> Unit,
     onComposerChange: (String) -> Unit,
     onSendMessage: () -> Unit,
@@ -178,6 +187,10 @@ fun ChatDetailScreen(
     var showAttachmentDialog by remember { mutableStateOf(false) }
     var showContactDialog by remember { mutableStateOf(false) }
     var showDisappearingDialog by remember { mutableStateOf(false) }
+    var showPollDialog by remember { mutableStateOf(false) }
+    var inChatSearchOpen by remember { mutableStateOf(false) }
+    var inChatSearchQuery by remember { mutableStateOf("") }
+    var activeSearchMatchCursor by remember { mutableStateOf(0) }
     var sharingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var isProcessingAttachment by remember { mutableStateOf(false) }
     var pendingCameraAction by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
@@ -446,6 +459,17 @@ fun ChatDetailScreen(
                     onShowMessage(it.message ?: "Não foi possível compartilhar o contato.")
                 }
             }
+            MessageType.POLL -> {
+                val pollSummary = buildString {
+                    append("📊 Enquete: ${msg.text}")
+                    msg.pollOptions.forEachIndexed { idx, opt ->
+                        append("\n${idx + 1}. ${opt.text} (${opt.voteCount})")
+                    }
+                }
+                NovaMediaHelper.shareTextExternally(context, pollSummary).onFailure {
+                    onShowMessage(it.message ?: "Não foi possível compartilhar a enquete.")
+                }
+            }
             MessageType.IMAGE, MessageType.VIDEO, MessageType.AUDIO, MessageType.DOCUMENT -> {
                 val caption = msg.text.takeIf { it.isNotBlank() && !it.startsWith("📷") && !it.startsWith("🎬") && !it.startsWith("🎤") }
                 val cached = NovaMediaHelper.getCachedFile(context, msg.id, msg.mediaFileName, msg.mediaMime)
@@ -497,8 +521,32 @@ fun ChatDetailScreen(
     val busySending = uiState.sendingMessage || isProcessingAttachment
     val listState = rememberLazyListState()
 
+    val searchMatchIndices = remember(chat.messages, inChatSearchOpen, inChatSearchQuery) {
+        val q = inChatSearchQuery.trim().lowercase()
+        if (!inChatSearchOpen || q.isEmpty()) {
+            emptyList()
+        } else {
+            chat.messages.mapIndexedNotNull { idx, m ->
+                val matchesText = m.text.lowercase().contains(q)
+                val matchesOption = m.pollOptions.any { it.text.lowercase().contains(q) }
+                val matchesFile = m.mediaFileName?.lowercase()?.contains(q) == true
+                if (matchesText || matchesOption || matchesFile) idx else null
+            }
+        }
+    }
+    val activeMatchedMsgId = searchMatchIndices.getOrNull(activeSearchMatchCursor)?.let { chat.messages.getOrNull(it)?.id }
+
+    LaunchedEffect(searchMatchIndices) {
+        if (searchMatchIndices.isNotEmpty()) {
+            activeSearchMatchCursor = searchMatchIndices.lastIndex
+            listState.animateScrollToItem(searchMatchIndices.last() + 1)
+        } else {
+            activeSearchMatchCursor = 0
+        }
+    }
+
     LaunchedEffect(chat.messages.size) {
-        if (chat.messages.isNotEmpty()) {
+        if (chat.messages.isNotEmpty() && !inChatSearchOpen) {
             listState.animateScrollToItem(chat.messages.size)
         }
     }
@@ -516,7 +564,20 @@ fun ChatDetailScreen(
             onCameraVideo = { requestCamera("VIDEO") },
             onDocumentPick = { pickDocumentLauncher.launch(arrayOf("*/*")) },
             onVoiceRecord = { requestAudioRecord() },
-            onContactPick = { showContactDialog = true }
+            onContactPick = { showContactDialog = true },
+            onCreatePoll = { showPollDialog = true }
+        )
+    }
+
+    if (showPollDialog) {
+        com.novachat.ui.components.CreatePollDialog(
+            isSending = uiState.sendingMessage,
+            onDismiss = { showPollDialog = false },
+            onCreatePoll = { q, opts, allowMulti ->
+                onSendPoll(q, opts, allowMulti) {
+                    showPollDialog = false
+                }
+            }
         )
     }
 
@@ -663,6 +724,23 @@ fun ChatDetailScreen(
                             entries = buildList {
                                 add(
                                     com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                        label = "Buscar na conversa",
+                                        icon = Icons.Outlined.Search,
+                                        onClick = {
+                                            inChatSearchOpen = true
+                                            inChatSearchQuery = ""
+                                        }
+                                    )
+                                )
+                                add(
+                                    com.novachat.ui.components.NovaAnchoredMenuEntry(
+                                        label = "Criar enquete",
+                                        icon = Icons.Outlined.Poll,
+                                        onClick = { showPollDialog = true }
+                                    )
+                                )
+                                add(
+                                    com.novachat.ui.components.NovaAnchoredMenuEntry(
                                         label = if (isGroup) "Detalhes do grupo" else "Ver perfil do contato",
                                         icon = Icons.Outlined.PersonOutline,
                                         onClick = { if (isGroup) onOpenGroup(chat.id) else onOpenContactDetail() }
@@ -683,7 +761,7 @@ fun ChatDetailScreen(
                                         } else {
                                             "Temporárias (${currentTimer.shortLabel})"
                                         },
-                                        icon = androidx.compose.material.icons.Icons.Outlined.Timer,
+                                        icon = Icons.Outlined.Timer,
                                         onClick = { showDisappearingDialog = true }
                                     )
                                 )
@@ -727,6 +805,81 @@ fun ChatDetailScreen(
             }
         }
         HorizontalDivider(color = colors.border)
+
+        // Inline In-Chat Search Bar (WhatsApp / Telegram style)
+        if (inChatSearchOpen) {
+            Surface(color = colors.surface1, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.text3, modifier = Modifier.size(18.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (inChatSearchQuery.isEmpty()) {
+                            Text("Buscar nesta conversa...", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                        }
+                        BasicTextField(
+                            value = inChatSearchQuery,
+                            onValueChange = { inChatSearchQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text1),
+                            cursorBrush = SolidColor(colors.accent),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (inChatSearchQuery.isNotBlank()) {
+                        val counterText = if (searchMatchIndices.isEmpty()) {
+                            "0/0"
+                        } else {
+                            "${activeSearchMatchCursor + 1}/${searchMatchIndices.size}"
+                        }
+                        Text(counterText, style = MaterialTheme.typography.labelSmall, color = colors.text3)
+                        Icon(
+                            Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Resultado anterior",
+                            tint = if (searchMatchIndices.isNotEmpty()) colors.text1 else colors.text3,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = searchMatchIndices.isNotEmpty()) {
+                                    val prev = if (activeSearchMatchCursor <= 0) searchMatchIndices.lastIndex else activeSearchMatchCursor - 1
+                                    activeSearchMatchCursor = prev
+                                    scope.launch { listState.animateScrollToItem(searchMatchIndices[prev] + 1) }
+                                }
+                        )
+                        Icon(
+                            Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Próximo resultado",
+                            tint = if (searchMatchIndices.isNotEmpty()) colors.text1 else colors.text3,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = searchMatchIndices.isNotEmpty()) {
+                                    val next = (activeSearchMatchCursor + 1) % searchMatchIndices.size
+                                    activeSearchMatchCursor = next
+                                    scope.launch { listState.animateScrollToItem(searchMatchIndices[next] + 1) }
+                                }
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Fechar busca",
+                        tint = colors.text2,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                inChatSearchOpen = false
+                                inChatSearchQuery = ""
+                            }
+                    )
+                }
+            }
+            HorizontalDivider(color = colors.border)
+        }
 
         // Active Disappearing Messages Banner
         if (chat.disappearingSeconds > 0L) {
@@ -967,6 +1120,16 @@ fun ChatDetailScreen(
                                                 .clickable { onTogglePinMessage(msg) }
                                                 .padding(3.dp)
                                         )
+                                        Icon(
+                                            imageVector = if (msg.isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                            contentDescription = if (msg.isStarred) "Remover das favoritas" else "Salvar nas favoritas",
+                                            tint = if (msg.isStarred) Color(0xFFF59E0B) else colors.text1,
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onToggleStarMessage(msg) }
+                                                .padding(3.dp)
+                                        )
                                         if (msg.fromMe && msg.type == MessageType.TEXT) {
                                             Icon(
                                                 Icons.Rounded.Edit,
@@ -1008,6 +1171,7 @@ fun ChatDetailScreen(
                                 }
                             }
 
+                            val isActiveSearchMatch = activeMatchedMsgId == msg.id
                             Box {
                                 Box(
                                     modifier = Modifier
@@ -1015,13 +1179,26 @@ fun ChatDetailScreen(
                                         .clip(shape)
                                         .then(
                                             if (msg.fromMe) {
-                                                Modifier.background(
-                                                    Brush.linearGradient(listOf(colors.sentBubbleStart, colors.sentBubbleEnd))
-                                                )
+                                                Modifier
+                                                    .background(
+                                                        Brush.linearGradient(listOf(colors.sentBubbleStart, colors.sentBubbleEnd))
+                                                    )
+                                                    .then(
+                                                        if (isActiveSearchMatch) Modifier.border(2.dp, Color(0xFFF59E0B), shape)
+                                                        else Modifier
+                                                    )
                                             } else {
                                                 Modifier
                                                     .background(colors.recvBubble)
-                                                    .border(1.dp, if (isPinnedMsg) colors.accent else colors.border, shape)
+                                                    .border(
+                                                        width = if (isActiveSearchMatch) 2.dp else 1.dp,
+                                                        color = when {
+                                                            isActiveSearchMatch -> Color(0xFFF59E0B)
+                                                            isPinnedMsg -> colors.accent
+                                                            else -> colors.border
+                                                        },
+                                                        shape = shape
+                                                    )
                                             }
                                         )
                                         .combinedClickable(
@@ -1118,6 +1295,7 @@ fun ChatDetailScreen(
                                                         else -> onShowMessage("Contato: ${target.contactName ?: "Contato"}")
                                                     }
                                                 },
+                                                onVotePoll = onVotePoll,
                                                 onDoubleTapLike = { onLikeMessage(msg.id) },
                                                 onLongPressActions = { onToggleMessageActions(msg.id) }
                                             )
@@ -1129,6 +1307,14 @@ fun ChatDetailScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
+                                                if (msg.isStarred) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Star,
+                                                        contentDescription = "Favorita",
+                                                        tint = Color(0xFFF59E0B),
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
                                                 if (isPinnedMsg) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.PushPin,

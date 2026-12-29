@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -85,6 +86,7 @@ fun ChatsScreen(
     onOpenAddByHandle: () -> Unit,
     onOpenCreateGroup: () -> Unit,
     onOpenJoinGroup: () -> Unit,
+    onOpenStarredMessages: () -> Unit,
     onCycleTheme: () -> Unit,
     onSelectFilter: (String) -> Unit,
     onToggleShowArchived: (Boolean) -> Unit,
@@ -121,7 +123,7 @@ fun ChatsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -173,7 +175,7 @@ fun ChatsScreen(
                     Box {
                         com.novachat.ui.components.NovaFloatingCircleButton(
                             icon = Icons.Rounded.GroupAdd,
-                            contentDescription = "Opções de grupo",
+                            contentDescription = "Grupos e favoritas",
                             onClick = { showGroupMenu = true },
                             size = 38.dp,
                             tint = colors.text2
@@ -191,6 +193,16 @@ fun ChatsScreen(
                                     label = "Entrar com link do grupo",
                                     icon = Icons.Outlined.PushPin,
                                     onClick = onOpenJoinGroup
+                                ),
+                                NovaAnchoredMenuEntry(
+                                    label = if (uiState.starredMessages.isEmpty()) {
+                                        "Mensagens favoritas"
+                                    } else {
+                                        "Mensagens favoritas (${uiState.starredMessages.size})"
+                                    },
+                                    icon = Icons.Rounded.Star,
+                                    accentColor = Color(0xFFF59E0B),
+                                    onClick = onOpenStarredMessages
                                 )
                             )
                         )
@@ -534,6 +546,20 @@ private fun ChatRowItem(
                                 fontStyle = FontStyle.Italic,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.online,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else if (!chat.draftText.isNullOrBlank()) {
+                            Text(
+                                text = "Rascunho: ",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.coral
+                            )
+                            Text(
+                                text = chat.draftText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.text2,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
