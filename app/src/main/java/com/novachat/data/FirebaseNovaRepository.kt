@@ -8,17 +8,21 @@ import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
+import com.novachat.media.NovaMediaHelper
 import com.novachat.model.ArtKind
 import com.novachat.model.CallMediaType
+import com.novachat.model.MessageType
 import com.novachat.model.ReplyReference
 import com.novachat.model.UserPresence
 import com.novachat.security.AuthValidator
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -353,6 +357,130 @@ class FirebaseNovaRepository(
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
+    override suspend fun sendAttachmentMessage(
+        conversationId: String,
+        me: UserProfile,
+        payload: AttachmentPayload,
+        replyTo: ReplyReference?
+    ): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val convRef = db.collection("conversations").document(conversationId)
+        val msgsCol = convRef.collection("messages")
+        val msgRef = msgsCol.document(msgId)
+
+        val previewText = buildAttachmentPreviewText(payload)
+        val msgText = payload.caption.trim().take(3900).ifBlank { previewText }
+
+        val bytes = payload.mediaBytes
+        var chunkCount = 0
+        if (bytes != null && bytes.size > NovaMediaHelper.MAX_INLINE_BYTES) {
+            if (bytes.size.toLong() > NovaMediaHelper.MAX_MEDIA_UPLOAD_BYTES) {
+                error("O arquivo excede o limite de 10 MB.")
+            }
+            val chunkSize = NovaMediaHelper.CHUNK_SIZE_BYTES
+            var offset = 0
+            var index = 0
+            while (offset < bytes.size) {
+                val end = minOf(offset + chunkSize, bytes.size)
+                val slice = bytes.copyOfRange(offset, end)
+                val chunkId = "chk_${msgId}_$index"
+                val chunkData = mapOf(
+                    "id" to chunkId,
+                    "senderId" to me.uid,
+                    "senderName" to me.displayName,
+                    "text" to "chunk",
+                    "messageType" to "CHUNK",
+                    "parentMessageId" to msgId,
+                    "chunkIndex" to index,
+                    "chunkData" to Blob.fromBytes(slice),
+                    "reactions" to emptyMap<String, String>(),
+                    "createdAt" to 0L
+                )
+                msgsCol.document(chunkId).set(chunkData).await()
+                offset = end
+                index++
+            }
+            chunkCount = index
+        }
+
+        val msgData = mutableMapOf<String, Any>(
+            "id" to msgId,
+            "senderId" to me.uid,
+            "senderName" to me.displayName,
+            "text" to msgText,
+            "messageType" to payload.messageType.name,
+            "mediaChunkCount" to chunkCount,
+            "mediaSizeBytes" to payload.mediaSizeBytes,
+            "mediaDurationMs" to payload.mediaDurationMs,
+            "reactions" to emptyMap<String, String>(),
+            "createdAt" to now
+        )
+        if (bytes != null && chunkCount == 0) {
+            msgData["mediaData"] = Blob.fromBytes(bytes)
+        }
+        payload.mediaThumbBytes?.takeIf { it.isNotEmpty() }?.let {
+            msgData["mediaThumb"] = Blob.fromBytes(it)
+        }
+        payload.mediaMime?.takeIf { it.isNotBlank() }?.let { msgData["mediaMime"] = it.take(120) }
+        payload.mediaFileName?.takeIf { it.isNotBlank() }?.let { msgData["mediaFileName"] = it.take(100) }
+        payload.contactUid?.takeIf { it.isNotBlank() }?.let { msgData["contactUid"] = it.take(64) }
+        payload.contactName?.takeIf { it.isNotBlank() }?.let { msgData["contactName"] = it.take(60) }
+        payload.contactHandle?.takeIf { it.isNotBlank() }?.let { msgData["contactHandle"] = it.take(32) }
+        payload.contactPhone?.takeIf { it.isNotBlank() }?.let { msgData["contactPhone"] = it.take(32) }
+
+        if (replyTo != null) {
+            msgData["replyToId"] = replyTo.messageId
+            msgData["replyToSender"] = replyTo.senderName
+            msgData["replyToPreview"] = replyTo.preview.take(180)
+        }
+
+        val batch = db.batch()
+        batch.set(msgRef, msgData)
+        batch.update(
+            convRef,
+            mapOf(
+                "lastMessageText" to previewText.take(480),
+                "lastMessageSenderId" to me.uid,
+                "lastMessageAt" to now
+            )
+        )
+        batch.commit().await()
+        Unit
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    override suspend fun downloadMessageMedia(
+        conversationId: String,
+        messageId: String,
+        chunkCount: Int
+    ): Result<ByteArray> = runCatching {
+        val msgsCol = db.collection("conversations").document(conversationId).collection("messages")
+        if (chunkCount <= 0) {
+            val snap = msgsCol.document(messageId).get().await()
+            val blob = snap.getBlob("mediaData") ?: error("Mídia indisponível.")
+            return@runCatching blob.toBytes()
+        }
+        val out = ByteArrayOutputStream()
+        for (idx in 0 until chunkCount) {
+            val snap = msgsCol.document("chk_${messageId}_$idx").get().await()
+            val blob = snap.getBlob("chunkData") ?: error("Parte do arquivo não encontrada.")
+            out.write(blob.toBytes())
+        }
+        out.toByteArray()
+    }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
+
+    private fun buildAttachmentPreviewText(payload: AttachmentPayload): String = when (payload.messageType) {
+        MessageType.IMAGE -> if (payload.caption.isNotBlank()) "📷 ${payload.caption.trim()}" else "📷 Foto"
+        MessageType.VIDEO -> {
+            val dur = if (payload.mediaDurationMs > 0L) " (${NovaMediaHelper.formatDuration(payload.mediaDurationMs)})" else ""
+            if (payload.caption.isNotBlank()) "🎬 ${payload.caption.trim()}" else "🎬 Vídeo$dur"
+        }
+        MessageType.AUDIO -> "🎤 Áudio (${NovaMediaHelper.formatDuration(payload.mediaDurationMs)})"
+        MessageType.DOCUMENT -> "📄 ${payload.mediaFileName ?: "Documento"}"
+        MessageType.CONTACT -> "👤 Contato: ${payload.contactName ?: "Contato"}"
+        MessageType.TEXT -> payload.caption.trim().ifBlank { "Mensagem" }
+    }
+
     override suspend fun toggleReaction(
         conversationId: String,
         messageId: String,
@@ -380,12 +508,16 @@ class FirebaseNovaRepository(
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
     override suspend fun deleteMessage(conversationId: String, messageId: String): Result<Unit> = runCatching {
-        db.collection("conversations")
+        val msgsCol = db.collection("conversations")
             .document(conversationId)
             .collection("messages")
-            .document(messageId)
-            .delete()
-            .await()
+        val msgRef = msgsCol.document(messageId)
+        val snap = runCatching { msgRef.get().await() }.getOrNull()
+        val chunkCount = snap?.getLong("mediaChunkCount")?.toInt() ?: 0
+        msgRef.delete().await()
+        for (idx in 0 until chunkCount) {
+            runCatching { msgsCol.document("chk_${messageId}_$idx").delete().await() }
+        }
         Unit
     }.recoverCatching { throw IllegalStateException(mapFirebaseError(it)) }
 
@@ -514,15 +646,32 @@ class FirebaseNovaRepository(
 
     @Suppress("UNCHECKED_CAST")
     private fun DocumentSnapshot.toMessageRecord(): MessageRecord? {
+        val rawType = getString("messageType")
+        if (rawType == "CHUNK") return null
         val id = getString("id") ?: id
         val senderId = getString("senderId") ?: return null
         val text = getString("text") ?: return null
         val reactions = (get("reactions") as? Map<String, String>) ?: emptyMap()
+        val msgType = runCatching {
+            if (rawType.isNullOrBlank()) MessageType.TEXT else MessageType.valueOf(rawType)
+        }.getOrDefault(MessageType.TEXT)
         return MessageRecord(
             id = id,
             senderId = senderId,
             senderName = getString("senderName") ?: "Usuário",
             text = text,
+            messageType = msgType,
+            mediaBytes = getBlob("mediaData")?.toBytes(),
+            mediaThumbBytes = getBlob("mediaThumb")?.toBytes(),
+            mediaChunkCount = getLong("mediaChunkCount")?.toInt() ?: 0,
+            mediaMime = getString("mediaMime"),
+            mediaFileName = getString("mediaFileName"),
+            mediaSizeBytes = getLong("mediaSizeBytes") ?: 0L,
+            mediaDurationMs = getLong("mediaDurationMs") ?: 0L,
+            contactUid = getString("contactUid"),
+            contactName = getString("contactName"),
+            contactHandle = getString("contactHandle"),
+            contactPhone = getString("contactPhone"),
             replyToId = getString("replyToId"),
             replyToSender = getString("replyToSender"),
             replyToPreview = getString("replyToPreview"),

@@ -759,12 +759,24 @@ fun LightboxOverlayView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(26.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
-                .clickable(enabled = false) {}
+                .weight(1f)
+                .padding(vertical = 16.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                .clickable(enabled = false) {},
+            contentAlignment = Alignment.Center
         ) {
-            EditorialArtCanvas(kind = media.art, modifier = Modifier.fillMaxSize())
+            val bitmap = rememberDecodedBitmap("lb_${media.title}_${media.subtitle}", media.imageBytes)
+            if (bitmap != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = bitmap,
+                    contentDescription = media.title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                EditorialArtCanvas(kind = media.art, modifier = Modifier.fillMaxSize())
+            }
         }
 
         Row(
@@ -774,18 +786,10 @@ fun LightboxOverlayView(
             Surface(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable { onAction("Salvo na galeria do aparelho") },
+                    .clickable { onClose() },
                 color = Color.White.copy(alpha = 0.14f)
             ) {
-                Text("Salvar", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-            }
-            Surface(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { onAction("Encaminhando mídia...") },
-                color = Color(0xFF4F5BFF)
-            ) {
-                Text("Encaminhar", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+                Text("Fechar", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp))
             }
         }
     }

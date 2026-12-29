@@ -28,8 +28,11 @@ enum class ChatCategory(val label: String) {
 
 enum class MessageType {
     TEXT,
+    IMAGE,
+    VIDEO,
     AUDIO,
-    PHOTO
+    DOCUMENT,
+    CONTACT
 }
 
 enum class ArtKind {
@@ -66,9 +69,62 @@ data class ChatMessage(
     val type: MessageType = MessageType.TEXT,
     val audioDuration: String? = null,
     val photoArt: ArtKind? = null,
+    val mediaBytes: ByteArray? = null,
+    val mediaThumbBytes: ByteArray? = null,
+    val mediaChunkCount: Int = 0,
+    val mediaMime: String? = null,
+    val mediaFileName: String? = null,
+    val mediaSizeBytes: Long = 0L,
+    val mediaDurationMs: Long = 0L,
+    val contactUid: String? = null,
+    val contactName: String? = null,
+    val contactHandle: String? = null,
+    val contactPhone: String? = null,
     val reaction: String? = null,
     val replyTo: ReplyReference? = null
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ChatMessage) return false
+        return id == other.id &&
+            fromMe == other.fromMe &&
+            senderName == other.senderName &&
+            text == other.text &&
+            time == other.time &&
+            isRead == other.isRead &&
+            type == other.type &&
+            audioDuration == other.audioDuration &&
+            photoArt == other.photoArt &&
+            mediaChunkCount == other.mediaChunkCount &&
+            mediaMime == other.mediaMime &&
+            mediaFileName == other.mediaFileName &&
+            mediaSizeBytes == other.mediaSizeBytes &&
+            mediaDurationMs == other.mediaDurationMs &&
+            contactUid == other.contactUid &&
+            contactName == other.contactName &&
+            contactHandle == other.contactHandle &&
+            contactPhone == other.contactPhone &&
+            reaction == other.reaction &&
+            replyTo == other.replyTo &&
+            (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
+            (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + fromMe.hashCode()
+        result = 31 * result + (senderName?.hashCode() ?: 0)
+        result = 31 * result + text.hashCode()
+        result = 31 * result + time.hashCode()
+        result = 31 * result + type.hashCode()
+        result = 31 * result + mediaChunkCount
+        result = 31 * result + (mediaFileName?.hashCode() ?: 0)
+        result = 31 * result + (reaction?.hashCode() ?: 0)
+        result = 31 * result + (mediaBytes?.size ?: 0)
+        result = 31 * result + (mediaThumbBytes?.size ?: 0)
+        return result
+    }
+}
 
 @Immutable
 data class ChatThread(
@@ -155,8 +211,12 @@ data class MediaPhoto(
     val periodGroup: String,
     val title: String,
     val dateLabel: String,
-    val art: ArtKind
-)
+    val art: ArtKind = ArtKind.STUDIO,
+    val imageBytes: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean = other is MediaPhoto && id == other.id && title == other.title && dateLabel == other.dateLabel
+    override fun hashCode(): Int = id.hashCode()
+}
 
 @Immutable
 data class MediaVideo(
@@ -164,8 +224,15 @@ data class MediaVideo(
     val title: String,
     val durationLabel: String,
     val dateLabel: String,
-    val art: ArtKind
-)
+    val art: ArtKind = ArtKind.NIGHT,
+    val thumbBytes: ByteArray? = null,
+    val mediaBytes: ByteArray? = null,
+    val chunkCount: Int = 0,
+    val mime: String? = null
+) {
+    override fun equals(other: Any?): Boolean = other is MediaVideo && id == other.id && title == other.title && durationLabel == other.durationLabel
+    override fun hashCode(): Int = id.hashCode()
+}
 
 @Immutable
 data class MediaDocument(
@@ -173,8 +240,14 @@ data class MediaDocument(
     val extension: String,
     val name: String,
     val sizeLabel: String,
-    val dateLabel: String
-)
+    val dateLabel: String,
+    val mediaBytes: ByteArray? = null,
+    val chunkCount: Int = 0,
+    val mime: String? = null
+) {
+    override fun equals(other: Any?): Boolean = other is MediaDocument && id == other.id && name == other.name
+    override fun hashCode(): Int = id.hashCode()
+}
 
 @Immutable
 data class SharedLink(
@@ -198,5 +271,9 @@ data class ActiveCallOverlay(
 data class LightboxMedia(
     val title: String,
     val subtitle: String,
-    val art: ArtKind
-)
+    val art: ArtKind = ArtKind.STUDIO,
+    val imageBytes: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean = other is LightboxMedia && title == other.title && subtitle == other.subtitle && (imageBytes === other.imageBytes || (imageBytes != null && other.imageBytes != null && imageBytes.contentEquals(other.imageBytes)))
+    override fun hashCode(): Int = 31 * title.hashCode() + subtitle.hashCode()
+}

@@ -1,0 +1,338 @@
+package com.novachat.media
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.ContactsContract
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
+import com.novachat.data.AttachmentPayload
+import com.novachat.model.MessageType
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+object NovaMediaHelper {
+    const val MAX_INLINE_BYTES = 600_000
+    const val CHUNK_SIZE_BYTES = 580_000
+    const val MAX_MEDIA_UPLOAD_BYTES = 10L * 1024L * 1024L // 10 MB
+
+    private const val MAX_IMAGE_DIMENSION = 1280
+    private const val MAX_IMAGE_TARGET_BYTES = 540_000
+    private const val MAX_THUMB_DIMENSION = 480
+
+    fun authority(context: Context): String = "${context.packageName}.fileprovider"
+
+    fun createTempCameraImageUri(context: Context): Pair<Uri, File> {
+        val dir = File(context.cacheDir, "camera_media").apply { mkdirs() }
+        val file = File(dir, "img_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, authority(context), file)
+        return uri to file
+    }
+
+    fun createTempCameraVideoUri(context: Context): Pair<Uri, File> {
+        val dir = File(context.cacheDir, "camera_media").apply { mkdirs() }
+        val file = File(dir, "vid_${System.currentTimeMillis()}.mp4")
+        val uri = FileProvider.getUriForFile(context, authority(context), file)
+        return uri to file
+    }
+
+    suspend fun prepareImage(
+        context: Context,
+        uri: Uri,
+        caption: String = ""
+    ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                ?: error("Não foi possível ler a imagem selecionada.")
+
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                error("Imagem inválida ou corrompida.")
+            }
+
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > MAX_IMAGE_DIMENSION * 2 ||
+                bounds.outHeight / sampleSize > MAX_IMAGE_DIMENSION * 2
+            ) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val rawBitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                ?: error("Não foi possível decodificar a imagem.")
+
+            val rotated = rotateByExif(context, uri, rawBitmap)
+            val scaled = scaleDownIfNeeded(rotated, MAX_IMAGE_DIMENSION)
+            if (rotated !== rawBitmap) rawBitmap.recycle()
+            if (scaled !== rotated) rotated.recycle()
+
+            val compressed = compressJpegToTarget(scaled, MAX_IMAGE_TARGET_BYTES)
+            scaled.recycle()
+
+            val fileName = sanitizeFileName(queryDisplayName(context, uri) ?: "foto_${System.currentTimeMillis()}.jpg")
+            AttachmentPayload(
+                messageType = MessageType.IMAGE,
+                caption = caption.trim(),
+                mediaBytes = compressed,
+                mediaMime = "image/jpeg",
+                mediaFileName = fileName,
+                mediaSizeBytes = compressed.size.toLong()
+            )
+        }
+    }
+
+    suspend fun prepareVideo(
+        context: Context,
+        uri: Uri,
+        caption: String = ""
+    ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val bytes = readUriBytesWithLimit(context, uri, MAX_MEDIA_UPLOAD_BYTES)
+            if (bytes.isEmpty()) error("Vídeo vazio ou ilegível.")
+
+            var durationMs = 0L
+            var thumbBytes: ByteArray? = null
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.frameAtTime
+                if (frame != null) {
+                    val thumb = scaleDownIfNeeded(frame, MAX_THUMB_DIMENSION)
+                    if (thumb !== frame) frame.recycle()
+                    thumbBytes = compressJpegToTarget(thumb, 42_000)
+                    thumb.recycle()
+                }
+            } catch (_: Exception) {
+                // Keep video sendable even if OEM codec fails thumbnail extraction
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            val mime = resolver.getType(uri)?.takeIf { it.startsWith("video/") } ?: "video/mp4"
+            val fileName = sanitizeFileName(queryDisplayName(context, uri) ?: "video_${System.currentTimeMillis()}.mp4")
+            AttachmentPayload(
+                messageType = MessageType.VIDEO,
+                caption = caption.trim(),
+                mediaBytes = bytes,
+                mediaThumbBytes = thumbBytes,
+                mediaMime = mime,
+                mediaFileName = fileName,
+                mediaSizeBytes = bytes.size.toLong(),
+                mediaDurationMs = durationMs
+            )
+        }
+    }
+
+    suspend fun prepareDocument(
+        context: Context,
+        uri: Uri,
+        caption: String = ""
+    ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val bytes = readUriBytesWithLimit(context, uri, MAX_MEDIA_UPLOAD_BYTES)
+            if (bytes.isEmpty()) error("O documento selecionado está vazio.")
+
+            val rawName = queryDisplayName(context, uri) ?: "documento_${System.currentTimeMillis()}"
+            val fileName = sanitizeFileName(rawName)
+            val mime = resolver.getType(uri)
+                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
+                ?: "application/octet-stream"
+
+            AttachmentPayload(
+                messageType = MessageType.DOCUMENT,
+                caption = caption.trim(),
+                mediaBytes = bytes,
+                mediaMime = mime,
+                mediaFileName = fileName,
+                mediaSizeBytes = bytes.size.toLong()
+            )
+        }
+    }
+
+    fun readPickedPhoneContact(context: Context, uri: Uri): Result<Pair<String, String>> = runCatching {
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) error("Não foi possível ler o contato selecionado.")
+            val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)?.trim().orEmpty().ifBlank { "Contato" }
+            val number = (if (numIdx >= 0) cursor.getString(numIdx) else null)?.trim().orEmpty()
+            name.take(40) to number.take(32)
+        } ?: error("Não foi possível acessar o contato selecionado.")
+    }
+
+    fun getCachedFile(context: Context, messageId: String, fileName: String?, mime: String?): File? {
+        val file = targetCacheFile(context, messageId, fileName, mime)
+        return file.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    fun cacheFile(context: Context, messageId: String, fileName: String?, mime: String?, bytes: ByteArray): File {
+        val file = targetCacheFile(context, messageId, fileName, mime)
+        file.parentFile?.mkdirs()
+        file.writeBytes(bytes)
+        return file
+    }
+
+    fun openFileExternally(context: Context, file: File, mime: String?): Result<Unit> = runCatching {
+        val uri = FileProvider.getUriForFile(context, authority(context), file)
+        val resolvedMime = mime?.takeIf { it.isNotBlank() }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+            ?: "*/*"
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, resolvedMime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            error("Nenhum aplicativo instalado para abrir este tipo de arquivo.")
+        }
+    }
+
+    fun openDialer(context: Context, phone: String): Result<Unit> = runCatching {
+        val clean = phone.filter { it.isDigit() || it == '+' }
+        if (clean.isEmpty()) error("Número de telefone inválido.")
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    fun formatFileSize(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        return when {
+            bytes < 1024L -> "$bytes B"
+            bytes < 1024L * 1024L -> "${(bytes / 1024.0).roundToInt()} KB"
+            else -> String.format(Locale("pt", "BR"), "%.1f MB", bytes / (1024.0 * 1024.0))
+        }
+    }
+
+    fun formatDuration(durationMs: Long): String {
+        val totalSec = max(0L, durationMs / 1000L)
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return String.format(Locale.US, "%d:%02d", mins, secs)
+    }
+
+    fun sanitizeFileName(raw: String): String {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\')
+            .replace("..", "")
+            .replace(Regex("[^A-Za-z0-9._\\- ]"), "_")
+            .trim()
+        return base.ifBlank { "arquivo" }.take(80)
+    }
+
+    private fun targetCacheFile(context: Context, messageId: String, fileName: String?, mime: String?): File {
+        val dir = File(context.cacheDir, "media_cache")
+        val safeId = messageId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifBlank { "media" }
+        val extFromName = fileName?.substringAfterLast('.', "")?.filter { it.isLetterOrDigit() }?.lowercase().orEmpty()
+        val extFromMime = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }.orEmpty()
+        val ext = extFromName.ifBlank { extFromMime }.ifBlank { "bin" }.take(8)
+        return File(dir, "${safeId}.$ext")
+    }
+
+    private fun queryDisplayName(context: Context, uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun readUriBytesWithLimit(context: Context, uri: Uri, maxBytes: Long): ByteArray {
+        // Fast check via OpenableColumns.SIZE if available
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) {
+                    val size = c.getLong(0)
+                    if (size > maxBytes) {
+                        error("O arquivo excede o limite de ${formatFileSize(maxBytes)}.")
+                    }
+                }
+            }
+        }
+        val input = context.contentResolver.openInputStream(uri)
+            ?: error("Não foi possível abrir o arquivo selecionado.")
+        return input.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    error("O arquivo excede o limite de ${formatFileSize(maxBytes)}.")
+                }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        }
+    }
+
+    private fun rotateByExif(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val degrees = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        if (degrees == 0f) return bitmap
+        val matrix = Matrix().apply { postRotate(degrees) }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val longest = max(bitmap.width, bitmap.height)
+        if (longest <= maxDim) return bitmap
+        val ratio = maxDim.toFloat() / longest.toFloat()
+        val w = max(1, (bitmap.width * ratio).roundToInt())
+        val h = max(1, (bitmap.height * ratio).roundToInt())
+        return Bitmap.createScaledBitmap(bitmap, w, h, true)
+    }
+
+    private fun compressJpegToTarget(bitmap: Bitmap, maxBytes: Int): ByteArray {
+        val qualities = intArrayOf(84, 74, 64, 54, 42)
+        var last = ByteArray(0)
+        for (q in qualities) {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, q, out)
+            last = out.toByteArray()
+            if (last.size <= maxBytes) return last
+        }
+        return last
+    }
+
+    fun normalizeAmplitude(maxAmp: Int): Float = min(1f, max(0.08f, maxAmp / 18000f))
+}

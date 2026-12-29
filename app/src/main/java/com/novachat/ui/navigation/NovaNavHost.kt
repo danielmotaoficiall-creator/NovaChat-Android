@@ -159,7 +159,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                         navController.navigate(NovaRoutes.GROUP_DETAIL)
                     },
                     onOpenMedia = {
-                        viewModel.setMediaTab("Links")
+                        viewModel.setMediaTab("Fotos")
                         navController.navigate(NovaRoutes.MEDIA)
                     },
                     onStartCall = { type ->
@@ -170,6 +170,19 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     },
                     onComposerChange = viewModel::updateComposerText,
                     onSendMessage = viewModel::sendMessage,
+                    onSendAttachment = viewModel::sendAttachment,
+                    onSendVoice = viewModel::sendVoiceMessage,
+                    onSendContact = viewModel::sendContactMessage,
+                    onDownloadMedia = viewModel::downloadMediaBytes,
+                    onOpenImageLightbox = viewModel::openImageLightbox,
+                    onOpenContactChat = { uid ->
+                        viewModel.startDirectChatWithUser(uid) {
+                            navController.navigate(NovaRoutes.CHAT_DETAIL) {
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    onShowMessage = viewModel::showSnackbar,
                     onToggleMessageActions = viewModel::toggleReactionBar,
                     onReactMessage = viewModel::reactToMessage,
                     onDeleteMessage = viewModel::deleteMessage,
@@ -272,7 +285,10 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                     uiState = uiState,
                     onBack = { navController.popBackStack() },
                     onSelectTab = viewModel::setMediaTab,
-                    onOpenLink = { domain -> viewModel.showSnackbar("Link: $domain") }
+                    onOpenPhoto = viewModel::openImageLightbox,
+                    onDownloadMedia = viewModel::downloadMediaBytes,
+                    onOpenLink = { domain -> viewModel.showSnackbar("Link: $domain") },
+                    onShowMessage = viewModel::showSnackbar
                 )
             }
 

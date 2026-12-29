@@ -197,9 +197,82 @@ class NovaChatViewModelTest {
         assertTrue(groupCreated)
 
         // Publish real status
-        vm.publishStatus("NovaChat 2.1 rodando no Firebase!", ArtKind.STUDIO)
+        vm.publishStatus("NovaChat 2.2 rodando!", ArtKind.STUDIO)
         advanceUntilIdle()
         assertEquals(1, vm.uiState.value.stories.size)
+    }
+
+    @Test
+    fun richAttachmentMessagingAndMediaProjectionsWork() = runTest {
+        val repo = FakeNovaRepository()
+        val vm = NovaChatViewModel(repo)
+
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        // Create second user & open conversation
+        repo.signUp("Daniel Mota", "motaplay", "mota@novachat.dev", "NovaChat2026")
+        vm.findAndOpenChatByHandle("motaplay") {}
+        advanceUntilIdle()
+
+        // 1. Photo attachment
+        vm.sendAttachment(
+            com.novachat.data.AttachmentPayload(
+                messageType = com.novachat.model.MessageType.IMAGE,
+                caption = "Foto da câmera",
+                mediaBytes = byteArrayOf(1, 2, 3, 4),
+                mediaMime = "image/jpeg",
+                mediaFileName = "camera.jpg",
+                mediaSizeBytes = 4L
+            )
+        )
+        advanceUntilIdle()
+        // 2. Voice audio
+        vm.sendVoiceMessage(byteArrayOf(5, 6, 7), 8_000L)
+        advanceUntilIdle()
+        // 3. Document
+        vm.sendAttachment(
+            com.novachat.data.AttachmentPayload(
+                messageType = com.novachat.model.MessageType.DOCUMENT,
+                mediaBytes = byteArrayOf(9, 10),
+                mediaMime = "application/pdf",
+                mediaFileName = "contrato.pdf",
+                mediaSizeBytes = 2048L
+            )
+        )
+        advanceUntilIdle()
+        // 4. Video
+        vm.sendAttachment(
+            com.novachat.data.AttachmentPayload(
+                messageType = com.novachat.model.MessageType.VIDEO,
+                mediaBytes = byteArrayOf(11, 12, 13),
+                mediaThumbBytes = byteArrayOf(14, 15),
+                mediaMime = "video/mp4",
+                mediaFileName = "clip.mp4",
+                mediaSizeBytes = 3_000_000L,
+                mediaDurationMs = 15_000L
+            )
+        )
+        advanceUntilIdle()
+        // 5. Contact
+        vm.sendContactMessage("uid_2", "Daniel Mota", "motaplay", null)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(5, state.activeMessages.size)
+        assertEquals(1, state.photos.size)
+        assertEquals(1, state.videos.size)
+        assertEquals(1, state.docs.size)
+        assertEquals("PDF", state.docs.first().extension)
+        assertEquals("0:15", state.videos.first().durationLabel)
+        assertEquals("0:08", state.activeChat!!.messages[1].audioDuration)
+        assertEquals("Daniel Mota", state.activeChat!!.messages[4].contactName)
+
+        // Filename path-traversal sanitization
+        assertEquals("seguro.pdf", com.novachat.media.NovaMediaHelper.sanitizeFileName("../../etc/seguro.pdf"))
+        assertEquals("0:08", com.novachat.media.NovaMediaHelper.formatDuration(8_000L))
     }
 }
 
@@ -327,6 +400,44 @@ private class FakeNovaRepository : NovaRepository {
         )
         msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))
         return Result.success(Unit)
+    }
+
+    override suspend fun sendAttachmentMessage(
+        conversationId: String,
+        me: UserProfile,
+        payload: com.novachat.data.AttachmentPayload,
+        replyTo: ReplyReference?
+    ): Result<Unit> {
+        val cur = msgsFlow.value[conversationId].orEmpty()
+        val msg = MessageRecord(
+            id = "msg_${cur.size + 1}",
+            senderId = me.uid,
+            senderName = me.displayName,
+            text = payload.caption.ifBlank { payload.mediaFileName ?: payload.contactName ?: "Anexo" },
+            messageType = payload.messageType,
+            mediaBytes = payload.mediaBytes,
+            mediaThumbBytes = payload.mediaThumbBytes,
+            mediaMime = payload.mediaMime,
+            mediaFileName = payload.mediaFileName,
+            mediaSizeBytes = payload.mediaSizeBytes,
+            mediaDurationMs = payload.mediaDurationMs,
+            contactUid = payload.contactUid,
+            contactName = payload.contactName,
+            contactHandle = payload.contactHandle,
+            contactPhone = payload.contactPhone,
+            replyToId = replyTo?.messageId,
+            replyToSender = replyTo?.senderName,
+            replyToPreview = replyTo?.preview,
+            createdAt = 5_000L + cur.size
+        )
+        msgsFlow.value = msgsFlow.value + (conversationId to (cur + msg))
+        return Result.success(Unit)
+    }
+
+    override suspend fun downloadMessageMedia(conversationId: String, messageId: String, chunkCount: Int): Result<ByteArray> {
+        val found = msgsFlow.value[conversationId].orEmpty().firstOrNull { it.id == messageId }?.mediaBytes
+            ?: return Result.failure(IllegalStateException("Mídia não encontrada."))
+        return Result.success(found)
     }
 
     override suspend fun toggleReaction(conversationId: String, messageId: String, uid: String, emoji: String): Result<Unit> {

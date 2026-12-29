@@ -45,17 +45,78 @@ data class ConversationRecord(
 )
 
 @Immutable
+data class AttachmentPayload(
+    val messageType: com.novachat.model.MessageType,
+    val caption: String = "",
+    val mediaBytes: ByteArray? = null,
+    val mediaThumbBytes: ByteArray? = null,
+    val mediaMime: String? = null,
+    val mediaFileName: String? = null,
+    val mediaSizeBytes: Long = 0L,
+    val mediaDurationMs: Long = 0L,
+    val contactUid: String? = null,
+    val contactName: String? = null,
+    val contactHandle: String? = null,
+    val contactPhone: String? = null
+)
+
+@Immutable
 data class MessageRecord(
     val id: String,
     val senderId: String,
     val senderName: String,
     val text: String,
+    val messageType: com.novachat.model.MessageType = com.novachat.model.MessageType.TEXT,
+    val mediaBytes: ByteArray? = null,
+    val mediaThumbBytes: ByteArray? = null,
+    val mediaChunkCount: Int = 0,
+    val mediaMime: String? = null,
+    val mediaFileName: String? = null,
+    val mediaSizeBytes: Long = 0L,
+    val mediaDurationMs: Long = 0L,
+    val contactUid: String? = null,
+    val contactName: String? = null,
+    val contactHandle: String? = null,
+    val contactPhone: String? = null,
     val replyToId: String? = null,
     val replyToSender: String? = null,
     val replyToPreview: String? = null,
     val reactions: Map<String, String> = emptyMap(),
     val createdAt: Long
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MessageRecord) return false
+        return id == other.id &&
+            senderId == other.senderId &&
+            senderName == other.senderName &&
+            text == other.text &&
+            messageType == other.messageType &&
+            mediaChunkCount == other.mediaChunkCount &&
+            mediaMime == other.mediaMime &&
+            mediaFileName == other.mediaFileName &&
+            mediaSizeBytes == other.mediaSizeBytes &&
+            mediaDurationMs == other.mediaDurationMs &&
+            contactUid == other.contactUid &&
+            contactName == other.contactName &&
+            contactHandle == other.contactHandle &&
+            contactPhone == other.contactPhone &&
+            replyToId == other.replyToId &&
+            reactions == other.reactions &&
+            createdAt == other.createdAt &&
+            (mediaBytes === other.mediaBytes || (mediaBytes != null && other.mediaBytes != null && mediaBytes.contentEquals(other.mediaBytes))) &&
+            (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + text.hashCode()
+        result = 31 * result + messageType.hashCode()
+        result = 31 * result + reactions.hashCode()
+        result = 31 * result + createdAt.hashCode()
+        return result
+    }
+}
 
 @Immutable
 data class StatusRecord(
@@ -113,6 +174,17 @@ interface NovaRepository {
         text: String,
         replyTo: ReplyReference?
     ): Result<Unit>
+    suspend fun sendAttachmentMessage(
+        conversationId: String,
+        me: UserProfile,
+        payload: AttachmentPayload,
+        replyTo: ReplyReference?
+    ): Result<Unit>
+    suspend fun downloadMessageMedia(
+        conversationId: String,
+        messageId: String,
+        chunkCount: Int
+    ): Result<ByteArray>
     suspend fun toggleReaction(
         conversationId: String,
         messageId: String,

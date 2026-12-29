@@ -88,6 +88,7 @@ data class NovaUiState(
     val activeGroupId: String = "",
     val composerText: String = "",
     val sendingMessage: Boolean = false,
+    val loadingMediaMessageId: String? = null,
     val replyingTo: ReplyReference? = null,
     val activeReactionMessageId: String? = null,
     // Modals & Overlays
@@ -158,7 +159,21 @@ data class NovaUiState(
                         text = m.text,
                         time = formatEpochTime(m.createdAt),
                         isRead = true,
-                        type = MessageType.TEXT,
+                        type = m.messageType,
+                        audioDuration = if (m.messageType == MessageType.AUDIO) {
+                            com.novachat.media.NovaMediaHelper.formatDuration(m.mediaDurationMs)
+                        } else null,
+                        mediaBytes = m.mediaBytes,
+                        mediaThumbBytes = m.mediaThumbBytes,
+                        mediaChunkCount = m.mediaChunkCount,
+                        mediaMime = m.mediaMime,
+                        mediaFileName = m.mediaFileName,
+                        mediaSizeBytes = m.mediaSizeBytes,
+                        mediaDurationMs = m.mediaDurationMs,
+                        contactUid = m.contactUid,
+                        contactName = m.contactName,
+                        contactHandle = m.contactHandle,
+                        contactPhone = m.contactPhone,
                         reaction = m.reactions.values.firstOrNull(),
                         replyTo = if (m.replyToId != null && m.replyToSender != null && m.replyToPreview != null) {
                             ReplyReference(m.replyToId, m.replyToSender, m.replyToPreview)
@@ -212,7 +227,7 @@ data class NovaUiState(
                 id = conv.id,
                 name = conv.title,
                 avatar = AuthValidator.avatarFor(conv.title, conv.id),
-                description = conv.description.ifBlank { "Grupo criptografado no NovaChat." },
+                description = conv.description.ifBlank { "Grupo privado no NovaChat." },
                 inviteLink = "novachat.app/g/${conv.id.takeLast(8)}",
                 members = members
             )
@@ -267,10 +282,56 @@ data class NovaUiState(
     val totalUnreadCount: Int get() = 0
     val unseenStoriesCount: Int get() = stories.count { !it.seen }
 
-    // Shared media placeholders remain cleanly empty until media upload is added
-    val photos: List<MediaPhoto> get() = emptyList()
-    val videos: List<MediaVideo> get() = emptyList()
-    val docs: List<MediaDocument> get() = emptyList()
+    val photos: List<MediaPhoto>
+        get() = activeMessages
+            .filter { it.messageType == MessageType.IMAGE }
+            .reversed()
+            .map { m ->
+                MediaPhoto(
+                    id = m.id,
+                    periodGroup = "Nesta conversa",
+                    title = m.mediaFileName ?: "Foto",
+                    dateLabel = formatEpochTime(m.createdAt),
+                    imageBytes = m.mediaBytes
+                )
+            }
+
+    val videos: List<MediaVideo>
+        get() = activeMessages
+            .filter { it.messageType == MessageType.VIDEO }
+            .reversed()
+            .map { m ->
+                MediaVideo(
+                    id = m.id,
+                    title = m.mediaFileName ?: "Vídeo",
+                    durationLabel = com.novachat.media.NovaMediaHelper.formatDuration(m.mediaDurationMs),
+                    dateLabel = formatEpochTime(m.createdAt),
+                    thumbBytes = m.mediaThumbBytes,
+                    mediaBytes = m.mediaBytes,
+                    chunkCount = m.mediaChunkCount,
+                    mime = m.mediaMime
+                )
+            }
+
+    val docs: List<MediaDocument>
+        get() = activeMessages
+            .filter { it.messageType == MessageType.DOCUMENT }
+            .reversed()
+            .map { m ->
+                val fileName = m.mediaFileName ?: "Documento"
+                val ext = fileName.substringAfterLast('.', "ARQ").uppercase().take(4)
+                MediaDocument(
+                    id = m.id,
+                    extension = ext,
+                    name = fileName,
+                    sizeLabel = com.novachat.media.NovaMediaHelper.formatFileSize(m.mediaSizeBytes),
+                    dateLabel = formatEpochTime(m.createdAt),
+                    mediaBytes = m.mediaBytes,
+                    chunkCount = m.mediaChunkCount,
+                    mime = m.mediaMime
+                )
+            }
+
     val links: List<SharedLink>
         get() = activeMessages.mapNotNull { m ->
             val match = Regex("https?://\\S+").find(m.text) ?: return@mapNotNull null
@@ -778,6 +839,78 @@ class NovaChatViewModel(
         }
     }
 
+    fun sendAttachment(payload: com.novachat.data.AttachmentPayload) {
+        val state = _uiState.value
+        if (state.sendingMessage) return
+        val me = state.currentUser ?: return
+        val convId = state.activeChatId
+        if (convId.isEmpty()) return
+
+        val replyRef = state.replyingTo
+        val finalCaption = payload.caption.ifBlank { state.composerText.trim() }
+        val finalPayload = payload.copy(caption = finalCaption)
+        _uiState.update { it.copy(composerText = "", replyingTo = null, sendingMessage = true) }
+
+        viewModelScope.launch {
+            repository.sendAttachmentMessage(convId, me, finalPayload, replyRef).fold(
+                onSuccess = { _uiState.update { it.copy(sendingMessage = false) } },
+                onFailure = { err ->
+                    _uiState.update { it.copy(sendingMessage = false) }
+                    showSnackbar(err.message ?: "Não foi possível enviar o anexo.")
+                }
+            )
+        }
+    }
+
+    fun sendVoiceMessage(audioBytes: ByteArray, durationMs: Long) {
+        sendAttachment(
+            com.novachat.data.AttachmentPayload(
+                messageType = MessageType.AUDIO,
+                mediaBytes = audioBytes,
+                mediaMime = "audio/mp4",
+                mediaFileName = "audio_${System.currentTimeMillis()}.m4a",
+                mediaSizeBytes = audioBytes.size.toLong(),
+                mediaDurationMs = durationMs
+            )
+        )
+    }
+
+    fun sendContactMessage(uid: String?, name: String, handle: String?, phone: String?) {
+        val cleanName = name.trim().take(60)
+        if (cleanName.isEmpty()) {
+            showSnackbar("Contato inválido.")
+            return
+        }
+        sendAttachment(
+            com.novachat.data.AttachmentPayload(
+                messageType = MessageType.CONTACT,
+                contactUid = uid?.takeIf { it.isNotBlank() },
+                contactName = cleanName,
+                contactHandle = handle?.takeIf { it.isNotBlank() },
+                contactPhone = phone?.takeIf { it.isNotBlank() }
+            )
+        )
+    }
+
+    fun downloadMediaBytes(messageId: String, chunkCount: Int, onResult: (ByteArray) -> Unit) {
+        val convId = _uiState.value.activeChatId
+        if (convId.isEmpty()) return
+        if (_uiState.value.loadingMediaMessageId == messageId) return
+        _uiState.update { it.copy(loadingMediaMessageId = messageId) }
+        viewModelScope.launch {
+            repository.downloadMessageMedia(convId, messageId, chunkCount).fold(
+                onSuccess = { bytes ->
+                    _uiState.update { it.copy(loadingMediaMessageId = null) }
+                    onResult(bytes)
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(loadingMediaMessageId = null) }
+                    showSnackbar(err.message ?: "Não foi possível baixar o arquivo.")
+                }
+            )
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Real-Time Status / Momentos
     // -------------------------------------------------------------------------
@@ -879,6 +1012,9 @@ class NovaChatViewModel(
 
     fun openLightbox(title: String, subtitle: String, art: ArtKind) =
         _uiState.update { it.copy(lightboxMedia = LightboxMedia(title, subtitle, art)) }
+
+    fun openImageLightbox(title: String, subtitle: String, imageBytes: ByteArray) =
+        _uiState.update { it.copy(lightboxMedia = LightboxMedia(title, subtitle, imageBytes = imageBytes)) }
 
     fun closeLightbox() = _uiState.update { it.copy(lightboxMedia = null) }
 

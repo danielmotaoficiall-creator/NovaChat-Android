@@ -1,5 +1,14 @@
 package com.novachat.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.ContactsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,10 +48,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,26 +64,51 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.novachat.data.AttachmentPayload
+import com.novachat.media.NovaMediaHelper
+import com.novachat.media.NovaVoicePlayer
+import com.novachat.media.NovaVoiceRecorder
 import com.novachat.model.CallMediaType
 import com.novachat.model.ChatCategory
 import com.novachat.model.ChatMessage
+import com.novachat.model.MessageType
 import com.novachat.state.NovaUiState
+import com.novachat.ui.components.AttachmentPickerDialog
 import com.novachat.ui.components.AvatarBadge
+import com.novachat.ui.components.ContactShareDialog
+import com.novachat.ui.components.RichMessageContent
+import com.novachat.ui.components.VoiceRecordingBar
 import com.novachat.ui.theme.NovaMotion
 import com.novachat.ui.theme.NovaTheme
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChatDetailScreen(
@@ -81,6 +119,13 @@ fun ChatDetailScreen(
     onStartCall: (CallMediaType) -> Unit,
     onComposerChange: (String) -> Unit,
     onSendMessage: () -> Unit,
+    onSendAttachment: (AttachmentPayload) -> Unit,
+    onSendVoice: (ByteArray, Long) -> Unit,
+    onSendContact: (uid: String?, name: String, handle: String?, phone: String?) -> Unit,
+    onDownloadMedia: (messageId: String, chunkCount: Int, onResult: (ByteArray) -> Unit) -> Unit,
+    onOpenImageLightbox: (title: String, subtitle: String, bytes: ByteArray) -> Unit,
+    onOpenContactChat: (uid: String) -> Unit,
+    onShowMessage: (String) -> Unit,
     onToggleMessageActions: (String) -> Unit,
     onReactMessage: (String, String) -> Unit,
     onDeleteMessage: (String) -> Unit,
@@ -89,7 +134,254 @@ fun ChatDetailScreen(
 ) {
     val colors = NovaTheme.colors
     val reduced = NovaTheme.reducedMotion
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val chat = uiState.activeChat
+
+    var showAttachmentDialog by remember { mutableStateOf(false) }
+    var showContactDialog by remember { mutableStateOf(false) }
+    var isProcessingAttachment by remember { mutableStateOf(false) }
+    var pendingCameraAction by remember { mutableStateOf<String?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+
+    // Voice recorder & player (properly released on dispose)
+    val voiceRecorder = remember { NovaVoiceRecorder() }
+    val voicePlayer = remember { NovaVoicePlayer() }
+    val voicePlayback by voicePlayer.state.collectAsStateWithLifecycle()
+    var isRecordingAudio by remember { mutableStateOf(false) }
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
+    val recordingAmplitudes = remember { mutableStateListOf<Float>() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceRecorder.cancel()
+            voicePlayer.stopAndRelease()
+        }
+    }
+
+    LaunchedEffect(isRecordingAudio) {
+        if (isRecordingAudio) {
+            recordingAmplitudes.clear()
+            while (isActive && isRecordingAudio) {
+                recordingElapsedMs = voiceRecorder.elapsedMs()
+                recordingAmplitudes.add(voiceRecorder.currentAmplitude())
+                if (recordingAmplitudes.size > 30) recordingAmplitudes.removeAt(0)
+                if (recordingElapsedMs >= 178_000L) {
+                    isRecordingAudio = false
+                    voiceRecorder.stopAndRead().fold(
+                        onSuccess = { (bytes, dur) -> onSendVoice(bytes, dur) },
+                        onFailure = { onShowMessage(it.message ?: "Não foi possível enviar o áudio.") }
+                    )
+                    break
+                }
+                delay(90L)
+            }
+        }
+    }
+
+    fun startAudioRecording() {
+        voicePlayer.stopAndRelease()
+        voiceRecorder.start(context).fold(
+            onSuccess = {
+                recordingElapsedMs = 0L
+                isRecordingAudio = true
+            },
+            onFailure = {
+                isRecordingAudio = false
+                onShowMessage("Não foi possível acessar o microfone.")
+            }
+        )
+    }
+
+    // Launchers
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        val file = pendingCameraFile
+        pendingCameraUri = null
+        pendingCameraFile = null
+        if (success && uri != null) {
+            scope.launch {
+                isProcessingAttachment = true
+                NovaMediaHelper.prepareImage(context, uri).fold(
+                    onSuccess = { onSendAttachment(it) },
+                    onFailure = { onShowMessage(it.message ?: "Não foi possível preparar a foto.") }
+                )
+                runCatching { file?.delete() }
+                isProcessingAttachment = false
+            }
+        } else {
+            runCatching { file?.delete() }
+        }
+    }
+
+    val captureVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { success ->
+        val uri = pendingCameraUri
+        val file = pendingCameraFile
+        pendingCameraUri = null
+        pendingCameraFile = null
+        if (success && uri != null) {
+            scope.launch {
+                isProcessingAttachment = true
+                NovaMediaHelper.prepareVideo(context, uri).fold(
+                    onSuccess = { onSendAttachment(it) },
+                    onFailure = { onShowMessage(it.message ?: "Não foi possível preparar o vídeo.") }
+                )
+                runCatching { file?.delete() }
+                isProcessingAttachment = false
+            }
+        } else {
+            runCatching { file?.delete() }
+        }
+    }
+
+    fun launchCameraPhotoNow() {
+        runCatching {
+            val (uri, file) = NovaMediaHelper.createTempCameraImageUri(context)
+            pendingCameraUri = uri
+            pendingCameraFile = file
+            takePictureLauncher.launch(uri)
+        }.onFailure {
+            onShowMessage("Não foi possível abrir a câmera.")
+        }
+    }
+
+    fun launchCameraVideoNow() {
+        runCatching {
+            val (uri, file) = NovaMediaHelper.createTempCameraVideoUri(context)
+            pendingCameraUri = uri
+            pendingCameraFile = file
+            captureVideoLauncher.launch(uri)
+        }.onFailure {
+            onShowMessage("Não foi possível abrir a câmera de vídeo.")
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingCameraAction
+        pendingCameraAction = null
+        if (granted) {
+            if (action == "VIDEO") launchCameraVideoNow() else launchCameraPhotoNow()
+        } else {
+            onShowMessage("Permissão de câmera negada. Ative nas configurações para tirar fotos.")
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startAudioRecording()
+        } else {
+            onShowMessage("Permissão de microfone negada. Ative nas configurações para gravar áudio.")
+        }
+    }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingAttachment = true
+                NovaMediaHelper.prepareImage(context, uri).fold(
+                    onSuccess = { onSendAttachment(it) },
+                    onFailure = { onShowMessage(it.message ?: "Não foi possível enviar a imagem.") }
+                )
+                isProcessingAttachment = false
+            }
+        }
+    }
+
+    val pickVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingAttachment = true
+                NovaMediaHelper.prepareVideo(context, uri).fold(
+                    onSuccess = { onSendAttachment(it) },
+                    onFailure = { onShowMessage(it.message ?: "Não foi possível enviar o vídeo.") }
+                )
+                isProcessingAttachment = false
+            }
+        }
+    }
+
+    val pickDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingAttachment = true
+                NovaMediaHelper.prepareDocument(context, uri).fold(
+                    onSuccess = { onSendAttachment(it) },
+                    onFailure = { onShowMessage(it.message ?: "Não foi possível enviar o documento.") }
+                )
+                isProcessingAttachment = false
+            }
+        }
+    }
+
+    val pickPhoneContactLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val uri = res.data?.data
+        if (res.resultCode == Activity.RESULT_OK && uri != null) {
+            NovaMediaHelper.readPickedPhoneContact(context, uri).fold(
+                onSuccess = { (name, phone) -> onSendContact(null, name, null, phone) },
+                onFailure = { onShowMessage(it.message ?: "Não foi possível ler o contato.") }
+            )
+        }
+    }
+
+    fun requestCamera(action: String) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            if (action == "VIDEO") launchCameraVideoNow() else launchCameraPhotoNow()
+        } else {
+            pendingCameraAction = action
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun requestAudioRecord() {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startAudioRecording()
+        } else {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun openMessageFile(msg: ChatMessage) {
+        val cached = NovaMediaHelper.getCachedFile(context, msg.id, msg.mediaFileName, msg.mediaMime)
+        if (cached != null) {
+            NovaMediaHelper.openFileExternally(context, cached, msg.mediaMime).onFailure {
+                onShowMessage(it.message ?: "Não foi possível abrir o arquivo.")
+            }
+            return
+        }
+        val inlineBytes = msg.mediaBytes
+        if (inlineBytes != null && inlineBytes.isNotEmpty()) {
+            val file = NovaMediaHelper.cacheFile(context, msg.id, msg.mediaFileName, msg.mediaMime, inlineBytes)
+            NovaMediaHelper.openFileExternally(context, file, msg.mediaMime).onFailure {
+                onShowMessage(it.message ?: "Não foi possível abrir o arquivo.")
+            }
+            return
+        }
+        onDownloadMedia(msg.id, msg.mediaChunkCount) { bytes ->
+            val file = NovaMediaHelper.cacheFile(context, msg.id, msg.mediaFileName, msg.mediaMime, bytes)
+            NovaMediaHelper.openFileExternally(context, file, msg.mediaMime).onFailure {
+                onShowMessage(it.message ?: "Não foi possível abrir o arquivo.")
+            }
+        }
+    }
 
     if (chat == null) {
         Column(
@@ -108,12 +400,48 @@ fun ChatDetailScreen(
 
     val isGroup = chat.category == ChatCategory.GROUP
     val hasText = uiState.composerText.isNotBlank()
+    val busySending = uiState.sendingMessage || isProcessingAttachment
     val listState = rememberLazyListState()
 
     LaunchedEffect(chat.messages.size) {
         if (chat.messages.isNotEmpty()) {
             listState.animateScrollToItem(chat.messages.size)
         }
+    }
+
+    if (showAttachmentDialog) {
+        AttachmentPickerDialog(
+            onDismiss = { showAttachmentDialog = false },
+            onCameraPhoto = { requestCamera("PHOTO") },
+            onGalleryImage = {
+                pickImageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onVideoPick = {
+                pickVideoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+            },
+            onCameraVideo = { requestCamera("VIDEO") },
+            onDocumentPick = { pickDocumentLauncher.launch(arrayOf("*/*")) },
+            onVoiceRecord = { requestAudioRecord() },
+            onContactPick = { showContactDialog = true }
+        )
+    }
+
+    if (showContactDialog) {
+        ContactShareDialog(
+            contacts = uiState.contacts,
+            onDismiss = { showContactDialog = false },
+            onPickFromPhone = {
+                runCatching {
+                    val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+                    pickPhoneContactLauncher.launch(intent)
+                }.onFailure {
+                    onShowMessage("Não foi possível abrir a agenda do aparelho.")
+                }
+            },
+            onSelectNovaContact = { person ->
+                onSendContact(person.id, person.name, person.role.removePrefix("@"), null)
+            }
+        )
     }
 
     Column(
@@ -283,6 +611,7 @@ fun ChatDetailScreen(
                         }
 
                         val showActions = uiState.activeReactionMessageId == msg.id
+                        val bubblePadding = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 6.dp else 12.dp
 
                         Column(
                             modifier = Modifier
@@ -342,7 +671,7 @@ fun ChatDetailScreen(
                             Box {
                                 Box(
                                     modifier = Modifier
-                                        .widthIn(max = 290.dp)
+                                        .widthIn(max = 296.dp)
                                         .clip(shape)
                                         .then(
                                             if (msg.fromMe) {
@@ -391,15 +720,58 @@ fun ChatDetailScreen(
                                             }
                                         }
 
-                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                                            Text(
-                                                text = msg.text,
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                color = if (msg.fromMe) Color.White else colors.text1
+                                        Column(modifier = Modifier.padding(horizontal = bubblePadding, vertical = 8.dp)) {
+                                            RichMessageContent(
+                                                msg = msg,
+                                                isLoadingMedia = uiState.loadingMediaMessageId == msg.id,
+                                                voicePlayback = voicePlayback,
+                                                onOpenImage = { target ->
+                                                    val bytes = target.mediaBytes
+                                                    if (bytes != null) {
+                                                        onOpenImageLightbox(
+                                                            target.mediaFileName ?: "Foto",
+                                                            "${if (target.fromMe) "Você" else chat.name} · ${target.time}",
+                                                            bytes
+                                                        )
+                                                    } else if (target.mediaChunkCount > 0) {
+                                                        onDownloadMedia(target.id, target.mediaChunkCount) { downloaded ->
+                                                            onOpenImageLightbox(
+                                                                target.mediaFileName ?: "Foto",
+                                                                "${if (target.fromMe) "Você" else chat.name} · ${target.time}",
+                                                                downloaded
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                onOpenVideo = { target -> openMessageFile(target) },
+                                                onToggleAudio = { target ->
+                                                    val bytes = target.mediaBytes
+                                                    if (bytes != null && bytes.isNotEmpty()) {
+                                                        voicePlayer.togglePlay(context, target.id, bytes, scope, onShowMessage)
+                                                    } else {
+                                                        onDownloadMedia(target.id, target.mediaChunkCount) { downloaded ->
+                                                            voicePlayer.togglePlay(context, target.id, downloaded, scope, onShowMessage)
+                                                        }
+                                                    }
+                                                },
+                                                onOpenDocument = { target -> openMessageFile(target) },
+                                                onContactAction = { target ->
+                                                    when {
+                                                        !target.contactUid.isNullOrBlank() -> onOpenContactChat(target.contactUid)
+                                                        !target.contactPhone.isNullOrBlank() -> {
+                                                            NovaMediaHelper.openDialer(context, target.contactPhone).onFailure {
+                                                                onShowMessage(it.message ?: "Não foi possível abrir o discador.")
+                                                            }
+                                                        }
+                                                        else -> onShowMessage("Contato: ${target.contactName ?: "Contato"}")
+                                                    }
+                                                }
                                             )
-                                            Spacer(Modifier.height(3.dp))
+                                            Spacer(Modifier.height(4.dp))
                                             Row(
-                                                modifier = Modifier.align(Alignment.End),
+                                                modifier = Modifier
+                                                    .align(Alignment.End)
+                                                    .padding(horizontal = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 6.dp else 0.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
@@ -472,69 +844,138 @@ fun ChatDetailScreen(
             }
         }
 
-        // Floating Pill Composer
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp),
-                shape = CircleShape,
-                color = colors.surface1,
-                border = BorderStroke(1.dp, colors.borderStrong)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (uiState.composerText.isEmpty()) {
-                        Text("Mensagem...", style = MaterialTheme.typography.bodyLarge, color = colors.text3)
-                    }
-                    BasicTextField(
-                        value = uiState.composerText,
-                        onValueChange = onComposerChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text1),
-                        cursorBrush = SolidColor(colors.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { onSendMessage() }),
-                        modifier = Modifier.fillMaxWidth()
+        // WhatsApp-style Floating Pill Composer OR Live Voice Recording Bar
+        if (isRecordingAudio) {
+            VoiceRecordingBar(
+                elapsedMs = recordingElapsedMs,
+                amplitudes = recordingAmplitudes,
+                onCancel = {
+                    isRecordingAudio = false
+                    voiceRecorder.cancel()
+                    onShowMessage("Gravação cancelada")
+                },
+                onSend = {
+                    isRecordingAudio = false
+                    voiceRecorder.stopAndRead().fold(
+                        onSuccess = { (bytes, dur) -> onSendVoice(bytes, dur) },
+                        onFailure = { onShowMessage(it.message ?: "Não foi possível gravar o áudio.") }
                     )
                 }
-            }
-
-            Surface(
+            )
+        } else {
+            Row(
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = hasText && !uiState.sendingMessage) { onSendMessage() },
-                color = if (hasText) colors.accent else colors.surface2
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    AnimatedContent(
-                        targetState = uiState.sendingMessage,
-                        transitionSpec = {
-                            (fadeIn(NovaMotion.fastTween(reduced)) + scaleIn(NovaMotion.fastTween(reduced), initialScale = 0.85f))
-                                .togetherWith(fadeOut(NovaMotion.fastTween(reduced)) + scaleOut(NovaMotion.fastTween(reduced), targetScale = 0.85f))
-                        },
-                        label = "sendState"
-                    ) { loading ->
-                        if (loading) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Enviar mensagem",
-                                tint = if (hasText) Color.White else colors.text3,
-                                modifier = Modifier.size(20.dp)
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 50.dp, max = 120.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    color = colors.surface1,
+                    border = BorderStroke(1.dp, colors.borderStrong)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (uiState.composerText.isEmpty()) {
+                                Text("Mensagem...", style = MaterialTheme.typography.bodyLarge, color = colors.text3)
+                            }
+                            BasicTextField(
+                                value = uiState.composerText,
+                                onValueChange = onComposerChange,
+                                maxLines = 4,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text1),
+                                cursorBrush = SolidColor(colors.accent),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { onSendMessage() }),
+                                modifier = Modifier.fillMaxWidth()
                             )
+                        }
+
+                        // Paperclip (Documents, Image, Video, Audio, Contact, Camera)
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = !busySending) { showAttachmentDialog = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AttachFile,
+                                contentDescription = "Anexar mídia ou documento",
+                                tint = colors.text2,
+                                modifier = Modifier.size(21.dp).rotate(45f)
+                            )
+                        }
+
+                        // Quick Camera button (WhatsApp style — visible when input is empty)
+                        if (!hasText) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !busySending) { requestCamera("PHOTO") },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoCamera,
+                                    contentDescription = "Tirar foto com a câmera",
+                                    tint = colors.text2,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Dynamic WhatsApp Action Button: Mic when empty -> Send when typing
+                Surface(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !busySending) {
+                            if (hasText) onSendMessage() else requestAudioRecord()
+                        },
+                    color = colors.accent
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        AnimatedContent(
+                            targetState = Triple(busySending, hasText, isRecordingAudio),
+                            transitionSpec = {
+                                (fadeIn(NovaMotion.fastTween(reduced)) + scaleIn(NovaMotion.fastTween(reduced), initialScale = 0.85f))
+                                    .togetherWith(fadeOut(NovaMotion.fastTween(reduced)) + scaleOut(NovaMotion.fastTween(reduced), targetScale = 0.85f))
+                            },
+                            label = "composerAction"
+                        ) { (loading, textMode, _) ->
+                            when {
+                                loading -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                textMode -> Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Enviar mensagem",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "Gravar áudio",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                     }
                 }
