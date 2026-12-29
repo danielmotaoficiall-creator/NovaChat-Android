@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NovaChat" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/lights_out_canvas</item>
+    </style>
+
+    <style name="Theme.NovaChat.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/lights_out_canvas</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.NovaChat</item>
+    </style>
+</resources>

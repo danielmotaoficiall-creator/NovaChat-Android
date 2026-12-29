@@ -1,0 +1,792 @@
+package com.novachat.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.novachat.model.ActiveCallOverlay
+import com.novachat.model.ArtKind
+import com.novachat.model.AvatarStyle
+import com.novachat.model.LightboxMedia
+import com.novachat.model.StoryItem
+import com.novachat.ui.theme.NovaMotion
+import com.novachat.ui.theme.NovaTheme
+
+@Composable
+fun NovaBrandMark(
+    size: Dp = 32.dp,
+    modifier: Modifier = Modifier
+) {
+    val accent = NovaTheme.colors.accent
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.30f))
+            .background(accent),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize(0.68f)) {
+            val w = this.size.width
+            val h = this.size.height
+            val bubble = Path().apply {
+                moveTo(w * 0.14f, h * 0.50f)
+                cubicTo(w * 0.14f, h * 0.22f, w * 0.33f, h * 0.10f, w * 0.53f, h * 0.10f)
+                cubicTo(w * 0.77f, h * 0.10f, w * 0.90f, h * 0.25f, w * 0.90f, h * 0.50f)
+                cubicTo(w * 0.90f, h * 0.75f, w * 0.74f, h * 0.89f, w * 0.53f, h * 0.89f)
+                lineTo(w * 0.22f, h * 0.89f)
+                quadraticTo(w * 0.14f, h * 0.89f, w * 0.14f, h * 0.81f)
+                close()
+            }
+            drawPath(
+                path = bubble,
+                color = Color.White,
+                style = Stroke(width = w * 0.11f)
+            )
+            val spark = Path().apply {
+                moveTo(w * 0.53f, h * 0.30f)
+                lineTo(w * 0.59f, h * 0.44f)
+                lineTo(w * 0.73f, h * 0.50f)
+                lineTo(w * 0.59f, h * 0.56f)
+                lineTo(w * 0.53f, h * 0.70f)
+                lineTo(w * 0.47f, h * 0.56f)
+                lineTo(w * 0.33f, h * 0.50f)
+                lineTo(w * 0.47f, h * 0.44f)
+                close()
+            }
+            drawPath(path = spark, color = Color.White)
+        }
+    }
+}
+
+@Composable
+fun AvatarBadge(
+    avatar: AvatarStyle,
+    size: Dp = 48.dp,
+    cornerRadius: Dp = 16.dp,
+    showOnlineDot: Boolean = false,
+    onlineDotBorderColor: Color = NovaTheme.colors.canvas,
+    modifier: Modifier = Modifier
+) {
+    val colors = NovaTheme.colors
+    Box(modifier = modifier.size(size)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(cornerRadius))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(avatar.startColorHex), Color(avatar.endColorHex))
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = avatar.initials,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = (size.value * 0.30f).sp
+            )
+        }
+        if (showOnlineDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(13.dp)
+                    .clip(CircleShape)
+                    .background(onlineDotBorderColor)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(colors.online)
+            )
+        }
+    }
+}
+
+@Composable
+fun EditorialArtCanvas(
+    kind: ArtKind,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        when (kind) {
+            ArtKind.SUNSET -> {
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF1E1B4B), Color(0xFFC2410C), Color(0xFFF59E0B), Color(0xFF1E293B))
+                    )
+                )
+                drawCircle(Color(0xFFFDE68A), radius = w * 0.14f, center = Offset(w * 0.5f, h * 0.6f))
+                drawRect(Color(0xC70F172A), topLeft = Offset(0f, h * 0.66f), size = Size(w, h * 0.34f))
+            }
+            ArtKind.MOUNTAIN -> {
+                drawRect(
+                    Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF1E3A8A), Color(0xFF38BDF8)))
+                )
+                val p1 = Path().apply {
+                    moveTo(0f, h); lineTo(w * 0.38f, h * 0.38f); lineTo(w * 0.78f, h); close()
+                }
+                val p2 = Path().apply {
+                    moveTo(w * 0.30f, h); lineTo(w * 0.68f, h * 0.28f); lineTo(w, h); close()
+                }
+                drawPath(p1, Color(0xFF1E293B))
+                drawPath(p2, Color(0xFF0F172A))
+            }
+            ArtKind.CITY -> {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF312E81), Color(0xFF0F172A))))
+                drawRoundRect(Color(0xFF1E293B), Offset(w * 0.10f, h * 0.42f), Size(w * 0.16f, h * 0.58f), CornerRadius(6f))
+                drawRoundRect(Color(0xFF334155), Offset(w * 0.30f, h * 0.24f), Size(w * 0.20f, h * 0.76f), CornerRadius(6f))
+                drawRoundRect(Color(0xFF1E293B), Offset(w * 0.54f, h * 0.36f), Size(w * 0.18f, h * 0.64f), CornerRadius(6f))
+                drawRoundRect(Color(0xFF0F172A), Offset(w * 0.76f, h * 0.50f), Size(w * 0.16f, h * 0.50f), CornerRadius(6f))
+            }
+            ArtKind.LAKE -> {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF0C4A6E), Color(0xFF0284C7), Color(0xFF0F172A))))
+                drawRect(Color(0xFF134E4A), Offset(0f, h * 0.50f), Size(w, h * 0.15f))
+                drawRect(Color(0xBA082F49), Offset(0f, h * 0.63f), Size(w, h * 0.37f))
+            }
+            ArtKind.STUDIO -> {
+                drawRect(Color(0xFF11131A))
+                drawCircle(Color(0x383B47E0), radius = w * 0.32f, center = Offset(w * 0.5f, h * 0.5f))
+                drawRoundRect(
+                    color = Color(0xB38A95FF),
+                    topLeft = Offset(w * 0.24f, h * 0.24f),
+                    size = Size(w * 0.52f, h * 0.52f),
+                    cornerRadius = CornerRadius(w * 0.12f),
+                    style = Stroke(width = 3f)
+                )
+                drawCircle(Color(0xFF4F5BFF), radius = w * 0.12f, center = Offset(w * 0.5f, h * 0.5f))
+            }
+            ArtKind.NIGHT -> {
+                drawRect(Color(0xFF090A0E))
+                drawCircle(Color(0xE6E2E8F0), radius = w * 0.09f, center = Offset(w * 0.74f, h * 0.26f))
+                drawRect(Color(0xFF171A24), Offset(0f, h * 0.70f), Size(w, h * 0.30f))
+                drawCircle(Color.White, radius = 3f, center = Offset(w * 0.22f, h * 0.22f))
+                drawCircle(Color(0xFF8A95FF), radius = 3.5f, center = Offset(w * 0.38f, h * 0.36f))
+            }
+        }
+    }
+}
+
+enum class MainNavTab(
+    val route: String,
+    val label: String,
+    val activeIcon: ImageVector,
+    val idleIcon: ImageVector
+) {
+    CHATS("chats", "Conversas", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
+    CALLS("calls", "Chamadas", Icons.Rounded.Call, Icons.Outlined.Call),
+    CONTACTS("contacts", "Contatos", Icons.Rounded.Groups, Icons.Outlined.Groups),
+    PROFILE("profile", "Você", Icons.Rounded.Person, Icons.Outlined.PersonOutline)
+}
+
+@Composable
+fun FloatingPillBottomBar(
+    currentRoute: String,
+    unreadCount: Int,
+    onSelectTab: (MainNavTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = NovaTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            color = colors.glass,
+            border = BorderStroke(1.dp, colors.borderStrong),
+            shadowElevation = if (colors.isDark) 12.dp else 8.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MainNavTab.entries.forEach { tab ->
+                    val selected = currentRoute == tab.route
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (selected) colors.accentSoft else Color.Transparent)
+                            .clickable { onSelectTab(tab) }
+                            .padding(vertical = 7.dp)
+                            .semantics { contentDescription = tab.label },
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box {
+                            Icon(
+                                imageVector = if (selected) tab.activeIcon else tab.idleIcon,
+                                contentDescription = null,
+                                tint = if (selected) colors.accentText else colors.text2,
+                                modifier = Modifier.size(21.dp)
+                            )
+                            if (tab == MainNavTab.CHATS && unreadCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (unreadCount > 9) "9+" else unreadCount.toString(),
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colors.accentText else colors.text2
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FloatingToastBanner(
+    message: String?,
+    modifier: Modifier = Modifier
+) {
+    val colors = NovaTheme.colors
+    val reduced = NovaTheme.reducedMotion
+    AnimatedVisibility(
+        visible = message != null,
+        enter = fadeIn(NovaMotion.fastTween(reduced)) + slideInVertically(NovaMotion.standardTween(reduced)) { -it },
+        exit = fadeOut(NovaMotion.fastTween(reduced)) + slideOutVertically(NovaMotion.fastTween(reduced)) { -it },
+        modifier = modifier
+            .statusBarsPadding()
+            .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface3,
+            border = BorderStroke(1.dp, colors.borderStrong),
+            shadowElevation = 10.dp
+        ) {
+            Text(
+                text = message.orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.text1,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun QrCodeOverlay(
+    handle: String,
+    onDismiss: () -> Unit,
+    onShare: () -> Unit
+) {
+    val colors = NovaTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .clickable { onDismiss() }
+            .padding(14.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .clickable(enabled = false) {},
+            shape = RoundedCornerShape(28.dp),
+            color = colors.surface1,
+            border = BorderStroke(1.dp, colors.borderStrong)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(colors.borderStrong)
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("QR de Contato", style = MaterialTheme.typography.titleMedium, color = colors.text1)
+                        Text("@$handle · Escaneie para conversar", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable { onDismiss() },
+                        color = colors.surface2
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = colors.text2, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                Box(
+                    modifier = Modifier
+                        .size(196.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White)
+                        .padding(18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cell = size.width / 11f
+                        val ink = Color(0xFF111318)
+                        val accent = Color(0xFF3B47E0)
+                        // 3 Finder squares
+                        listOf(Offset(0f, 0f), Offset(8 * cell, 0f), Offset(0f, 8 * cell)).forEachIndexed { idx, pos ->
+                            drawRoundRect(ink, pos, Size(3 * cell, 3 * cell), CornerRadius(cell * 0.4f), style = Stroke(cell * 0.45f))
+                            drawRoundRect(if (idx == 0) accent else ink, Offset(pos.x + cell * 0.85f, pos.y + cell * 0.85f), Size(cell * 1.3f, cell * 1.3f), CornerRadius(cell * 0.25f))
+                        }
+                        // Deterministic geometric pattern
+                        val dots = listOf(
+                            4 to 0, 5 to 1, 6 to 0, 4 to 2, 6 to 2,
+                            0 to 4, 2 to 4, 4 to 4, 5 to 4, 6 to 4, 8 to 4, 10 to 4,
+                            1 to 5, 5 to 5, 9 to 5, 4 to 6, 6 to 6, 8 to 6, 10 to 6,
+                            4 to 8, 6 to 8, 8 to 8, 9 to 9, 5 to 10, 7 to 10, 10 to 10
+                        )
+                        dots.forEach { (cx, cy) ->
+                            val isCenter = cx == 5 && cy == 5
+                            drawRoundRect(
+                                color = if (isCenter) accent else ink,
+                                topLeft = Offset(cx * cell, cy * cell),
+                                size = Size(cell * 0.85f, cell * 0.85f),
+                                cornerRadius = CornerRadius(cell * 0.2f)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                Button(
+                    onClick = onShare,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent)
+                ) {
+                    Text("Compartilhar QR", fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CallOverlayView(
+    call: ActiveCallOverlay,
+    onToggleMute: () -> Unit,
+    onToggleSpeaker: () -> Unit,
+    onEndCall: () -> Unit
+) {
+    val reduced = NovaTheme.reducedMotion
+    val pulseTransition = rememberInfiniteTransition(label = "callPulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (reduced) 1f else 1.28f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = NovaMotion.EmphasizedDecelerate),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseScale"
+    )
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = NovaMotion.EmphasizedDecelerate),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseAlpha"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xF5000000))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(vertical = 44.dp, horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "CHAMADA DE ${call.mediaType.label.uppercase()} · CRIPTOGRAFADA",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF8A95FF),
+                letterSpacing = 1.4.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(text = call.name, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+            Spacer(Modifier.height(4.dp))
+            Text(text = "Chamando...", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8B949E))
+        }
+
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(168.dp)) {
+            if (!reduced) {
+                Box(
+                    modifier = Modifier
+                        .size((118 * pulseScale).dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, Color(0xFF4F5BFF).copy(alpha = pulseAlpha), CircleShape)
+                )
+            }
+            AvatarBadge(avatar = call.avatar, size = 108.dp, cornerRadius = 32.dp)
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .clickable { onToggleMute() },
+                color = if (call.muted) Color.White else Color.White.copy(alpha = 0.14f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (call.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                        contentDescription = "Silenciar microfone",
+                        tint = if (call.muted) Color.Black else Color.White
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .size(66.dp)
+                    .clip(CircleShape)
+                    .clickable { onEndCall() },
+                color = Color(0xFFE11D48)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.CallEnd, contentDescription = "Encerrar chamada", tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .clickable { onToggleSpeaker() },
+                color = if (call.speakerOn) Color.White else Color.White.copy(alpha = 0.14f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = "Viva-voz",
+                        tint = if (call.speakerOn) Color.Black else Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StoryViewerOverlay(
+    stories: List<StoryItem>,
+    activeIndex: Int,
+    onStep: (Int) -> Unit,
+    onClose: () -> Unit,
+    onReply: (String) -> Unit
+) {
+    val story = stories.getOrNull(activeIndex) ?: return
+    var replyText by remember(activeIndex) { mutableStateOf("") }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        EditorialArtCanvas(kind = story.art, modifier = Modifier.fillMaxSize())
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.72f),
+                        0.35f to Color.Black.copy(alpha = 0.10f),
+                        1f to Color.Black.copy(alpha = 0.90f)
+                    )
+                )
+        )
+
+        // Tap navigation zones
+        Row(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxHeight().clickable { onStep(-1) })
+            Box(modifier = Modifier.weight(2f).fillMaxHeight().clickable { onStep(1) })
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    stories.indices.forEach { idx ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(if (idx <= activeIndex) Color.White else Color.White.copy(alpha = 0.28f))
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AvatarBadge(avatar = story.avatar, size = 38.dp, cornerRadius = 19.dp)
+                        Column {
+                            Text(story.authorName, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            Text(story.timeLabel, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f))
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable { onClose() },
+                        color = Color.Black.copy(alpha = 0.45f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Fechar momento", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = story.caption,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (replyText.isEmpty()) {
+                            Text("Responder ao momento...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
+                        }
+                        BasicTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                            cursorBrush = SolidColor(Color.White),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (replyText.isNotBlank()) {
+                                    onReply(replyText)
+                                    replyText = ""
+                                }
+                            },
+                        color = Color(0xFF4F5BFF)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar resposta", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LightboxOverlayView(
+    media: LightboxMedia,
+    onClose: () -> Unit,
+    onAction: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.94f))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .clickable { onClose() }
+            .padding(18.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(media.title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text(media.subtitle, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.68f))
+            }
+            Surface(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable { onClose() },
+                color = Color.White.copy(alpha = 0.12f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(26.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
+                .clickable(enabled = false) {}
+        ) {
+            EditorialArtCanvas(kind = media.art, modifier = Modifier.fillMaxSize())
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onAction("Salvo na galeria do aparelho") },
+                color = Color.White.copy(alpha = 0.14f)
+            ) {
+                Text("Salvar", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+            }
+            Surface(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onAction("Encaminhando mídia...") },
+                color = Color(0xFF4F5BFF)
+            ) {
+                Text("Encaminhar", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+            }
+        }
+    }
+}
