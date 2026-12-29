@@ -47,6 +47,14 @@ import com.novachat.ui.components.AvatarBadge
 import com.novachat.ui.components.EditorialArtCanvas
 import com.novachat.ui.theme.NovaTheme
 
+private data class AuthorStoryGroup(
+    val authorUid: String,
+    val items: List<StoryItem>,
+    val cover: StoryItem,
+    val entryIndex: Int,
+    val allSeen: Boolean
+)
+
 @Composable
 fun StatusScreen(
     uiState: NovaUiState,
@@ -55,8 +63,21 @@ fun StatusScreen(
     onOpenStory: (Int) -> Unit
 ) {
     val colors = NovaTheme.colors
-    val fresh = uiState.stories.filter { !it.seen }
-    val seen = uiState.stories.filter { it.seen }
+    val authorGroups = uiState.stories
+        .groupBy { it.authorUid.ifBlank { it.id } }
+        .values
+        .map { list ->
+            val firstUnseen = list.firstOrNull { !it.seen } ?: list.first()
+            AuthorStoryGroup(
+                authorUid = list.first().authorUid,
+                items = list,
+                cover = list.last(), // Latest posted slide as cover preview
+                entryIndex = uiState.stories.indexOf(firstUnseen).coerceAtLeast(0),
+                allSeen = list.all { it.seen }
+            )
+        }
+    val freshGroups = authorGroups.filter { !it.allSeen }
+    val seenGroups = authorGroups.filter { it.allSeen }
 
     Column(
         modifier = Modifier
@@ -84,7 +105,7 @@ fun StatusScreen(
                 }
                 Column {
                     Text("Status & Momentos", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                    Text("${fresh.size} novos · expiram em 24h", style = MaterialTheme.typography.labelSmall, color = colors.text3)
+                    Text("${freshGroups.size} recentes · expiram em 24h", style = MaterialTheme.typography.labelSmall, color = colors.text3)
                 }
             }
             Surface(
@@ -133,14 +154,14 @@ fun StatusScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Compartilhar um momento", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                            Text("Escreva uma atualização em tempo real (24h)", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                            Text("Até 15 fotos/vídeos (máx. 1 min) ou texto (24h)", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.text3)
                     }
                 }
             }
 
-            if (uiState.stories.isEmpty()) {
+            if (authorGroups.isEmpty()) {
                 item(key = "empty_stories") {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
@@ -155,7 +176,7 @@ fun StatusScreen(
                             Text("Nenhum momento publicado ainda", style = MaterialTheme.typography.titleMedium, color = colors.text1)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Toque em \"+ Publicar\" para compartilhar o primeiro momento com todos os usuários conectados.",
+                                "Toque em \"+ Publicar\" para compartilhar fotos, vídeos (até 1 min) ou textos com seus contatos.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.text3,
                                 textAlign = TextAlign.Center
@@ -165,7 +186,7 @@ fun StatusScreen(
                 }
             }
 
-            if (fresh.isNotEmpty()) {
+            if (freshGroups.isNotEmpty()) {
                 item(key = "fresh_header") {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("RECENTES", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
@@ -173,13 +194,13 @@ fun StatusScreen(
                     }
                 }
 
-                items(fresh.chunked(2)) { pair ->
+                items(freshGroups.chunked(2)) { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        pair.forEach { st ->
-                            val idx = uiState.stories.indexOf(st)
+                        pair.forEach { group ->
                             EditorialStoryCard(
-                                story = st,
-                                onClick = { onOpenStory(idx) },
+                                story = group.cover,
+                                totalCount = group.items.size,
+                                onClick = { onOpenStory(group.entryIndex) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -188,17 +209,18 @@ fun StatusScreen(
                 }
             }
 
-            if (seen.isNotEmpty()) {
+            if (seenGroups.isNotEmpty()) {
                 item(key = "seen_header") {
                     Text("VISUALIZADOS", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
                 }
-                items(seen, key = { it.id }) { st ->
-                    val idx = uiState.stories.indexOf(st)
+                items(seenGroups, key = { it.authorUid.ifBlank { it.cover.id } }) { group ->
+                    val st = group.cover
+                    val countSuffix = if (group.items.size > 1) " · ${group.items.size} mídias" else ""
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .clickable { onOpenStory(idx) },
+                            .clickable { onOpenStory(group.entryIndex) },
                         color = colors.surface1,
                         border = BorderStroke(1.dp, colors.border)
                     ) {
@@ -210,7 +232,7 @@ fun StatusScreen(
                             AvatarBadge(avatar = st.avatar, size = 42.dp, cornerRadius = 14.dp)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(st.authorName, style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                Text("${st.timeLabel} · ${st.caption}", style = MaterialTheme.typography.bodyMedium, color = colors.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${st.timeLabel}$countSuffix · ${st.caption}", style = MaterialTheme.typography.bodyMedium, color = colors.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -223,6 +245,7 @@ fun StatusScreen(
 @Composable
 private fun EditorialStoryCard(
     story: StoryItem,
+    totalCount: Int = 1,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -282,8 +305,24 @@ private fun EditorialStoryCard(
                     .align(Alignment.TopEnd)
                     .padding(10.dp)
             ) {
+                val badge = if (totalCount > 1) "👁 ${story.viewers.size} · $totalCount" else "👁 ${story.viewers.size}"
                 Text(
-                    text = "👁 ${story.viewers.size}",
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        } else if (totalCount > 1) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.56f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "$totalCount mídias",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -332,10 +371,11 @@ private fun EditorialStoryCard(
                 .padding(12.dp)
         ) {
             Text(story.authorName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val subtitle = when (story.mediaType) {
-                com.novachat.model.StatusMediaType.IMAGE -> "${story.timeLabel} · Foto"
-                com.novachat.model.StatusMediaType.VIDEO -> "${story.timeLabel} · Vídeo"
-                com.novachat.model.StatusMediaType.TEXT -> "${story.timeLabel} · ${story.art.label}"
+            val subtitle = when {
+                totalCount > 1 -> "${story.timeLabel} · $totalCount atualizações"
+                story.mediaType == com.novachat.model.StatusMediaType.IMAGE -> "${story.timeLabel} · Foto"
+                story.mediaType == com.novachat.model.StatusMediaType.VIDEO -> "${story.timeLabel} · Vídeo"
+                else -> "${story.timeLabel} · ${story.art.label}"
             }
             Text(subtitle, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
         }

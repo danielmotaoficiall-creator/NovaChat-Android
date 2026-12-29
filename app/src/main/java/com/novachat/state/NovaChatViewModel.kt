@@ -156,6 +156,7 @@ data class NovaUiState(
     val profileError: String? = null,
     val groupActionBusy: Boolean = false,
     val statusPublishing: Boolean = false,
+    val statusPublishProgress: String? = null,
     val statusError: String? = null,
     val loadingStatusMediaId: String? = null,
     val deleteAccountBusy: Boolean = false,
@@ -467,51 +468,61 @@ data class NovaUiState(
         }
 
     val stories: List<StoryItem>
-        get() = statusRecords.map { st ->
-            val user = if (st.authorUid == userUid) currentUser else allUsers.firstOrNull { it.uid == st.authorUid }
-            val avatar = user?.let {
-                AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, peerVisiblePhoto(it, hasSharedChat = true))
-            } ?: AuthValidator.avatarFor(st.authorName, st.authorUid)
-            val viewerList = st.viewers
-                .filterKeys { it != st.authorUid }
+        get() {
+            val grouped = statusRecords
+                .groupBy { it.authorUid }
                 .entries
-                .sortedByDescending { it.value }
-                .map { (vUid, ts) ->
-                    val vu = allUsers.firstOrNull { it.uid == vUid }
-                    val vName = vu?.displayName ?: st.viewerNames[vUid] ?: "Contato"
-                    val vAvatar = vu?.let {
-                        AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, peerVisiblePhoto(it, hasSharedChat = true))
-                    } ?: AuthValidator.avatarFor(vName, vUid)
-                    com.novachat.model.StoryViewerEntry(
-                        uid = vUid,
-                        name = vName,
-                        avatar = vAvatar,
-                        timeLabel = formatEpochTime(ts),
-                        viewedAtMs = ts
-                    )
-                }
-            StoryItem(
-                id = st.id,
-                authorUid = st.authorUid,
-                authorName = if (st.authorUid == userUid) "Você (${st.authorName})" else st.authorName,
-                avatar = avatar,
-                timeLabel = formatEpochTime(st.createdAt),
-                caption = st.caption,
-                art = st.artKind,
-                mediaType = st.mediaType,
-                mediaBytes = st.mediaBytes,
-                mediaThumbBytes = st.mediaThumbBytes,
-                mediaChunkCount = st.mediaChunkCount,
-                mediaMime = st.mediaMime,
-                mediaDurationMs = st.mediaDurationMs,
-                fontStyle = st.fontStyle,
-                textAlign = st.textAlign,
-                textSize = st.textSize,
-                textHighlight = st.textHighlight,
-                viewers = viewerList,
-                isMine = st.authorUid == userUid,
-                seen = st.id in seenStatusIds
-            )
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, List<StatusRecord>>> { it.key == userUid }
+                        .thenByDescending { entry -> entry.value.maxOfOrNull { it.createdAt } ?: 0L }
+                )
+                .flatMap { entry -> entry.value.sortedBy { it.createdAt } }
+            return grouped.map { st ->
+                val user = if (st.authorUid == userUid) currentUser else allUsers.firstOrNull { it.uid == st.authorUid }
+                val avatar = user?.let {
+                    AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, peerVisiblePhoto(it, hasSharedChat = true))
+                } ?: AuthValidator.avatarFor(st.authorName, st.authorUid)
+                val viewerList = st.viewers
+                    .filterKeys { it != st.authorUid }
+                    .entries
+                    .sortedByDescending { it.value }
+                    .map { (vUid, ts) ->
+                        val vu = allUsers.firstOrNull { it.uid == vUid }
+                        val vName = vu?.displayName ?: st.viewerNames[vUid] ?: "Contato"
+                        val vAvatar = vu?.let {
+                            AvatarStyle(AuthValidator.initialsFrom(it.displayName), it.avatarStartHex, it.avatarEndHex, peerVisiblePhoto(it, hasSharedChat = true))
+                        } ?: AuthValidator.avatarFor(vName, vUid)
+                        com.novachat.model.StoryViewerEntry(
+                            uid = vUid,
+                            name = vName,
+                            avatar = vAvatar,
+                            timeLabel = formatEpochTime(ts),
+                            viewedAtMs = ts
+                        )
+                    }
+                StoryItem(
+                    id = st.id,
+                    authorUid = st.authorUid,
+                    authorName = if (st.authorUid == userUid) "Você (${st.authorName})" else st.authorName,
+                    avatar = avatar,
+                    timeLabel = formatEpochTime(st.createdAt),
+                    caption = st.caption,
+                    art = st.artKind,
+                    mediaType = st.mediaType,
+                    mediaBytes = st.mediaBytes,
+                    mediaThumbBytes = st.mediaThumbBytes,
+                    mediaChunkCount = st.mediaChunkCount,
+                    mediaMime = st.mediaMime,
+                    mediaDurationMs = st.mediaDurationMs,
+                    fontStyle = st.fontStyle,
+                    textAlign = st.textAlign,
+                    textSize = st.textSize,
+                    textHighlight = st.textHighlight,
+                    viewers = viewerList,
+                    isMine = st.authorUid == userUid,
+                    seen = st.id in seenStatusIds
+                )
+            }
         }
 
     val calls: List<CallRecord>
@@ -2858,12 +2869,18 @@ class NovaChatViewModel(
                 _uiState.update { it.copy(statusError = "Selecione uma foto ou vídeo antes de publicar.") }
                 return
             }
+            if (mediaType == com.novachat.model.StatusMediaType.VIDEO &&
+                mediaDurationMs > com.novachat.media.NovaMediaHelper.MAX_STATUS_VIDEO_DURATION_MS
+            ) {
+                _uiState.update { it.copy(statusError = "Vídeos no Status podem ter no máximo 1 minuto (1:00).") }
+                return
+            }
             if (caption.trim().length > 280) {
                 _uiState.update { it.copy(statusError = "A legenda pode ter no máximo 280 caracteres.") }
                 return
             }
         }
-        _uiState.update { it.copy(statusPublishing = true, statusError = null) }
+        _uiState.update { it.copy(statusPublishing = true, statusPublishProgress = null, statusError = null) }
         viewModelScope.launch {
             repository.publishStatus(
                 me = me,
@@ -2885,6 +2902,7 @@ class NovaChatViewModel(
                             .sortedByDescending { it.createdAt }
                         state.copy(
                             statusPublishing = false,
+                            statusPublishProgress = null,
                             statusError = null,
                             publishStatusDialogOpen = false,
                             statusRecords = merged
@@ -2899,10 +2917,129 @@ class NovaChatViewModel(
                 },
                 onFailure = { err ->
                     val msg = err.message ?: "Não foi possível publicar o momento."
-                    _uiState.update { it.copy(statusPublishing = false, statusError = msg) }
+                    _uiState.update { it.copy(statusPublishing = false, statusPublishProgress = null, statusError = msg) }
                     showSnackbar(msg)
                 }
             )
+        }
+    }
+
+    fun publishStatusBatch(items: List<com.novachat.model.StatusDraftItem>) {
+        if (_uiState.value.statusPublishing) return
+        val me = _uiState.value.currentUser
+        if (me == null) {
+            _uiState.update { it.copy(statusError = "Sessão carregando. Tente novamente em instantes.") }
+            return
+        }
+        if (items.isEmpty()) {
+            _uiState.update { it.copy(statusError = "Selecione pelo menos uma foto ou vídeo antes de publicar.") }
+            return
+        }
+        if (items.size > com.novachat.media.NovaMediaHelper.MAX_STATUS_BATCH_ITEMS) {
+            _uiState.update {
+                it.copy(statusError = "Você pode publicar no máximo ${com.novachat.media.NovaMediaHelper.MAX_STATUS_BATCH_ITEMS} mídias por postagem no Status.")
+            }
+            return
+        }
+        val tooLong = items.firstOrNull {
+            it.mediaType == com.novachat.model.StatusMediaType.VIDEO &&
+                it.mediaDurationMs > com.novachat.media.NovaMediaHelper.MAX_STATUS_VIDEO_DURATION_MS
+        }
+        if (tooLong != null) {
+            _uiState.update {
+                it.copy(
+                    statusError = "Vídeo muito longo (${com.novachat.media.NovaMediaHelper.formatDuration(tooLong.mediaDurationMs)}). O limite no Status é de no máximo 1 minuto (1:00)."
+                )
+            }
+            return
+        }
+        if (items.any { it.mediaBytes.isEmpty() }) {
+            _uiState.update { it.copy(statusError = "Uma das mídias selecionadas está vazia ou ilegível.") }
+            return
+        }
+        if (items.any { it.caption.trim().length > 280 }) {
+            _uiState.update { it.copy(statusError = "Cada legenda pode ter no máximo 280 caracteres.") }
+            return
+        }
+
+        val total = items.size
+        _uiState.update {
+            it.copy(
+                statusPublishing = true,
+                statusPublishProgress = if (total > 1) "Publicando 1/$total..." else "Publicando...",
+                statusError = null
+            )
+        }
+        viewModelScope.launch {
+            var publishedCount = 0
+            var firstError: String? = null
+            for ((idx, item) in items.withIndex()) {
+                if (total > 1) {
+                    _uiState.update { it.copy(statusPublishProgress = "Publicando ${idx + 1}/$total...") }
+                }
+                val result = repository.publishStatus(
+                    me = me,
+                    caption = item.caption,
+                    artKind = ArtKind.STUDIO,
+                    mediaType = item.mediaType,
+                    mediaBytes = item.mediaBytes,
+                    mediaThumbBytes = item.mediaThumbBytes,
+                    mediaMime = item.mediaMime,
+                    mediaDurationMs = item.mediaDurationMs
+                )
+                result.fold(
+                    onSuccess = { created ->
+                        publishedCount++
+                        _uiState.update { state ->
+                            val merged = (listOf(created) + state.statusRecords.filterNot { it.id == created.id })
+                                .sortedByDescending { it.createdAt }
+                            state.copy(statusRecords = merged)
+                        }
+                    },
+                    onFailure = { err ->
+                        firstError = err.message ?: "Não foi possível publicar a mídia ${idx + 1}."
+                    }
+                )
+                if (firstError != null) break
+            }
+
+            if (firstError == null) {
+                _uiState.update {
+                    it.copy(
+                        statusPublishing = false,
+                        statusPublishProgress = null,
+                        statusError = null,
+                        publishStatusDialogOpen = false
+                    )
+                }
+                val msg = when {
+                    total == 1 && items.first().mediaType == com.novachat.model.StatusMediaType.VIDEO ->
+                        "Vídeo publicado no seu Status!"
+                    total == 1 ->
+                        "Foto publicada no seu Status!"
+                    items.all { it.mediaType == com.novachat.model.StatusMediaType.IMAGE } ->
+                        "$total fotos publicadas no seu Status!"
+                    items.all { it.mediaType == com.novachat.model.StatusMediaType.VIDEO } ->
+                        "$total vídeos publicados no seu Status!"
+                    else ->
+                        "$total mídias publicadas no seu Status!"
+                }
+                showSnackbar(msg)
+            } else {
+                val errText = if (publishedCount > 0) {
+                    "$publishedCount de $total publicadas. Erro na próxima: $firstError"
+                } else {
+                    firstError!!
+                }
+                _uiState.update {
+                    it.copy(
+                        statusPublishing = false,
+                        statusPublishProgress = null,
+                        statusError = errText
+                    )
+                }
+                showSnackbar(errText)
+            }
         }
     }
 
@@ -2977,7 +3114,8 @@ class NovaChatViewModel(
         val clean = reply.trim()
         if (clean.isEmpty()) return
         val idx = _uiState.value.activeStoryIndex ?: return
-        val stRecord = _uiState.value.statusRecords.getOrNull(idx) ?: return
+        val targetStory = _uiState.value.stories.getOrNull(idx) ?: return
+        val stRecord = _uiState.value.statusRecords.firstOrNull { it.id == targetStory.id } ?: return
         val me = _uiState.value.currentUser ?: return
         closeStory()
         if (stRecord.authorUid == me.uid) {

@@ -31,6 +31,11 @@ object NovaMediaHelper {
     const val MAX_VIDEO_UPLOAD_BYTES = 25L * 1024L * 1024L // 25 MB current storage cap
     const val MAX_DOC_UPLOAD_BYTES = 20L * 1024L * 1024L // 20 MB documents
     const val MAX_MEDIA_UPLOAD_BYTES = MAX_VIDEO_UPLOAD_BYTES
+    const val MAX_STATUS_PHOTOS = 15
+    const val MAX_STATUS_BATCH_ITEMS = 15
+    const val MAX_STATUS_VIDEO_DURATION_SEC = 60
+    const val MAX_STATUS_VIDEO_DURATION_MS = 60_500L // 1 minute max (+0.5s rounding grace)
+    const val MAX_STATUS_BATCH_TOTAL_BYTES = 45L * 1024L * 1024L // Safe RAM budget per batch
 
     private const val MAX_IMAGE_DIMENSION = 1600
     private const val MAX_IMAGE_TARGET_BYTES = 560_000
@@ -187,6 +192,60 @@ object NovaMediaHelper {
                 mediaSizeBytes = bytes.size.toLong(),
                 mediaDurationMs = durationMs
             )
+        }
+    }
+
+    fun isVideoUri(context: Context, uri: Uri): Boolean {
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        if (mime.startsWith("video/", ignoreCase = true)) return true
+        if (mime.startsWith("image/", ignoreCase = true)) return false
+        val name = queryDisplayName(context, uri).orEmpty().lowercase(Locale.US)
+        return name.endsWith(".mp4") || name.endsWith(".mkv") || name.endsWith(".mov") ||
+            name.endsWith(".webm") || name.endsWith(".3gp") || name.endsWith(".m4v")
+    }
+
+    suspend fun prepareStatusVideoFromFile(
+        context: Context,
+        file: File,
+        caption: String = ""
+    ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!file.exists() || file.length() <= 0L) {
+                error("Não foi possível ler o vídeo gravado.")
+            }
+            val uri = FileProvider.getUriForFile(context, authority(context), file)
+            prepareStatusVideo(context, uri, caption).getOrThrow()
+        }
+    }
+
+    suspend fun prepareStatusVideo(
+        context: Context,
+        uri: Uri,
+        caption: String = ""
+    ): Result<AttachmentPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            // Validate duration BEFORE loading bytes into RAM so long videos fail immediately
+            val preDurationMs = probeVideoDurationMs(context, uri)
+            if (preDurationMs > MAX_STATUS_VIDEO_DURATION_MS) {
+                error("Vídeo muito longo (${formatDuration(preDurationMs)}). No Status, o limite é de no máximo 1 minuto (1:00).")
+            }
+            val payload = prepareVideo(context, uri, caption).getOrThrow()
+            if (payload.mediaDurationMs > MAX_STATUS_VIDEO_DURATION_MS) {
+                error("Vídeo muito longo (${formatDuration(payload.mediaDurationMs)}). No Status, o limite é de no máximo 1 minuto (1:00).")
+            }
+            payload
+        }
+    }
+
+    private fun probeVideoDurationMs(context: Context, uri: Uri): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 

@@ -416,6 +416,36 @@ data class StoryItem(
     }
 }
 
+data class StatusDraftItem(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val mediaType: StatusMediaType,
+    val caption: String = "",
+    val mediaBytes: ByteArray,
+    val mediaThumbBytes: ByteArray? = null,
+    val mediaMime: String? = null,
+    val mediaDurationMs: Long = 0L
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is StatusDraftItem) return false
+        return id == other.id &&
+            mediaType == other.mediaType &&
+            caption == other.caption &&
+            mediaMime == other.mediaMime &&
+            mediaDurationMs == other.mediaDurationMs &&
+            mediaBytes.contentEquals(other.mediaBytes) &&
+            (mediaThumbBytes === other.mediaThumbBytes || (mediaThumbBytes != null && other.mediaThumbBytes != null && mediaThumbBytes.contentEquals(other.mediaThumbBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + mediaType.hashCode()
+        result = 31 * result + caption.hashCode()
+        result = 31 * result + mediaBytes.size
+        return result
+    }
+}
+
 @Immutable
 data class GroupMember(
     val id: String,

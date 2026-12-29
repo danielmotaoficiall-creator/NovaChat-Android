@@ -909,14 +909,16 @@ fun StoryViewerOverlay(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                    stories.indices.forEach { idx ->
+                val authorStories = stories.filter { it.authorUid == story.authorUid }
+                val authorPos = authorStories.indexOfFirst { it.id == story.id }.coerceAtLeast(0)
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
+                    authorStories.indices.forEach { idx ->
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(3.dp)
                                 .clip(CircleShape)
-                                .background(if (idx <= activeIndex) Color.White else Color.White.copy(alpha = 0.28f))
+                                .background(if (idx <= authorPos) Color.White else Color.White.copy(alpha = 0.28f))
                         )
                     }
                 }

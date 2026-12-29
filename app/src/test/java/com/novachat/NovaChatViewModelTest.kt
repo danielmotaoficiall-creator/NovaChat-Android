@@ -926,6 +926,70 @@ class NovaChatViewModelTest {
         assertNull(vm.uiState.value.chats.first { it.id == brunoConvId }.draftText)
         assertEquals(carla.uid, vm.uiState.value.allUsers.first { it.uid == carla.uid }.uid)
     }
+
+    @Test
+    fun statusBatchPostingEnforcesFifteenLimitAndOneMinuteVideoCap() = runTest {
+        val repo = FakeNovaRepository()
+        val vm = NovaChatViewModel(repo)
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        // 1. Rejects batch with 16 photos (> 15 max)
+        val sixteenPhotos = (1..16).map { idx ->
+            com.novachat.model.StatusDraftItem(
+                mediaType = com.novachat.model.StatusMediaType.IMAGE,
+                caption = "Foto $idx",
+                mediaBytes = byteArrayOf(idx.toByte(), 2, 3),
+                mediaMime = "image/jpeg"
+            )
+        }
+        vm.publishStatusBatch(sixteenPhotos)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.statusError?.contains("15") == true)
+        assertEquals(0, vm.uiState.value.stories.size)
+
+        // 2. Rejects video longer than 1 minute (65s) in batch
+        val longVideoBatch = listOf(
+            com.novachat.model.StatusDraftItem(
+                mediaType = com.novachat.model.StatusMediaType.VIDEO,
+                caption = "Vídeo longo demais",
+                mediaBytes = byteArrayOf(9, 8, 7),
+                mediaThumbBytes = byteArrayOf(1, 2),
+                mediaMime = "video/mp4",
+                mediaDurationMs = 65_000L
+            )
+        )
+        vm.publishStatusBatch(longVideoBatch)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.statusError?.contains("1 minuto") == true)
+        assertEquals(0, vm.uiState.value.stories.size)
+
+        // 3. Accepts mixed batch of photos + valid 45s video up to 15 items
+        val validBatch = (1..14).map { idx ->
+            com.novachat.model.StatusDraftItem(
+                mediaType = com.novachat.model.StatusMediaType.IMAGE,
+                caption = "Slide $idx",
+                mediaBytes = byteArrayOf(idx.toByte(), 4, 5),
+                mediaMime = "image/jpeg"
+            )
+        } + com.novachat.model.StatusDraftItem(
+            mediaType = com.novachat.model.StatusMediaType.VIDEO,
+            caption = "Vídeo 45s",
+            mediaBytes = byteArrayOf(1, 2, 3, 4),
+            mediaThumbBytes = byteArrayOf(5, 6),
+            mediaMime = "video/mp4",
+            mediaDurationMs = 45_000L
+        )
+        vm.publishStatusBatch(validBatch)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.statusError)
+        assertFalse(vm.uiState.value.statusPublishing)
+        assertEquals(15, vm.uiState.value.stories.size)
+        assertEquals(14, vm.uiState.value.stories.count { it.mediaType == com.novachat.model.StatusMediaType.IMAGE })
+        assertEquals(1, vm.uiState.value.stories.count { it.mediaType == com.novachat.model.StatusMediaType.VIDEO })
+    }
 }
 
 private class FakeNovaRepository : NovaRepository {

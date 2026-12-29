@@ -1068,7 +1068,7 @@ fun ProfileHubScreen(
                                 }
                                 Column {
                                     Text("Idioma", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                    Text("Português (Brasil) · NovaChat v2.11", style = MaterialTheme.typography.bodySmall, color = colors.text3)
+                                    Text("Português (Brasil) · NovaChat v2.12", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                                 }
                             }
                         }

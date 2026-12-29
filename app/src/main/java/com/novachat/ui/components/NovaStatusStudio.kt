@@ -1,9 +1,15 @@
 package com.novachat.ui.components
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -27,6 +33,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -34,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatAlignCenter
@@ -51,7 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.novachat.media.NovaMediaHelper
 import com.novachat.model.ArtKind
+import com.novachat.model.StatusDraftItem
 import com.novachat.model.StatusFontStyle
 import com.novachat.model.StatusMediaType
 import com.novachat.model.StatusTextAlign
@@ -208,15 +217,32 @@ fun StatusStyledTextBox(
     }
 }
 
+private class CaptureStatusVideoContract(
+    private val maxDurationSeconds: Int = NovaMediaHelper.MAX_STATUS_VIDEO_DURATION_SEC
+) : ActivityResultContract<Uri, Boolean>() {
+    override fun createIntent(context: Context, input: Uri): Intent =
+        Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, input)
+            putExtra(MediaStore.EXTRA_DURATION_LIMIT, maxDurationSeconds)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Boolean =
+        resultCode == Activity.RESULT_OK
+}
+
+private enum class StatusComposerTab { MEDIA, TEXT }
+
 /**
  * Full-screen WhatsApp & Telegram style Status Studio:
- * - Modes: Texto (12 artistic backgrounds + 5 fonts), Foto (camera/gallery), Vídeo (camera/gallery)
- * - Real-time font switcher, alignment, size (P/M/G), and text highlight pill controls
- * - Inline loading spinner and visible error feedback
+ * - Unified Mídia mode: select up to 15 photos and/or videos (max 1 min per video) in a single post,
+ *   with a WhatsApp-style bottom filmstrip, per-slide caption, remove/add controls, and batch progress.
+ * - Texto mode: 12 artistic backgrounds + 5 fonts + alignment + size (P/M/G) + highlight pill.
  */
 @Composable
 fun StatusComposerOverlay(
     isPublishing: Boolean,
+    publishProgress: String? = null,
     errorMessage: String?,
     onClearError: () -> Unit,
     onDismiss: () -> Unit,
@@ -232,28 +258,31 @@ fun StatusComposerOverlay(
         mediaThumbBytes: ByteArray?,
         mediaMime: String?,
         mediaDurationMs: Long
-    ) -> Unit
+    ) -> Unit,
+    onPublishBatch: (List<StatusDraftItem>) -> Unit = {}
 ) {
     val colors = NovaTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var mediaMode by rememberSaveable { mutableStateOf(StatusMediaType.TEXT) }
-    var caption by rememberSaveable { mutableStateOf("") }
+    var activeTab by rememberSaveable { mutableStateOf(StatusComposerTab.MEDIA) }
+    var textCaption by rememberSaveable { mutableStateOf("") }
     var selectedArt by rememberSaveable { mutableStateOf(ArtKind.AURORA) }
     var fontStyle by rememberSaveable { mutableStateOf(StatusFontStyle.MODERNA) }
     var textAlign by rememberSaveable { mutableStateOf(StatusTextAlign.CENTER) }
     var textSize by rememberSaveable { mutableStateOf(StatusTextSize.MEDIUM) }
     var textHighlight by rememberSaveable { mutableStateOf(StatusTextHighlight.NONE) }
 
-    var mediaBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var mediaThumbBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var mediaMime by rememberSaveable { mutableStateOf<String?>(null) }
-    var mediaDurationMs by rememberSaveable { mutableLongStateOf(0L) }
+    var mediaDrafts by remember { mutableStateOf<List<StatusDraftItem>>(emptyList()) }
+    var selectedDraftIndex by rememberSaveable { mutableIntStateOf(0) }
     var processingMedia by remember { mutableStateOf(false) }
+    var processingLabel by remember { mutableStateOf("Preparando mídia...") }
     var localError by remember { mutableStateOf<String?>(null) }
     var pendingCameraAction by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val safeSelectedIdx = selectedDraftIndex.coerceIn(0, (mediaDrafts.size - 1).coerceAtLeast(0))
+    val activeDraft = mediaDrafts.getOrNull(safeSelectedIdx)
 
     val activeStyle = buildStatusTextStyle(fontStyle, textAlign, textSize, textHighlight)
     val alignIcon = when (textAlign) {
@@ -262,45 +291,100 @@ fun StatusComposerOverlay(
         StatusTextAlign.RIGHT -> Icons.AutoMirrored.Rounded.FormatAlignRight
     }
 
-    val pickPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                processingMedia = true
-                localError = null
-                NovaMediaHelper.prepareImage(context, uri).fold(
-                    onSuccess = { payload ->
-                        mediaMode = StatusMediaType.IMAGE
-                        mediaBytes = payload.mediaBytes
-                        mediaThumbBytes = null
-                        mediaMime = payload.mediaMime
-                        mediaDurationMs = 0L
-                    },
-                    onFailure = { localError = it.message ?: "Não foi possível carregar a imagem." }
-                )
-                processingMedia = false
-            }
-        }
-    }
+    fun currentBatchBytes(): Long = mediaDrafts.sumOf { it.mediaBytes.size.toLong() }
 
-    val pickVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
+    val pickMultipleMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(NovaMediaHelper.MAX_STATUS_BATCH_ITEMS)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
                 processingMedia = true
                 localError = null
-                NovaMediaHelper.prepareVideo(context, uri).fold(
-                    onSuccess = { payload ->
-                        mediaMode = StatusMediaType.VIDEO
-                        mediaBytes = payload.mediaBytes
-                        mediaThumbBytes = payload.mediaThumbBytes
-                        mediaMime = payload.mediaMime
-                        mediaDurationMs = payload.mediaDurationMs
-                    },
-                    onFailure = { localError = it.message ?: "Não foi possível carregar o vídeo." }
-                )
+                onClearError()
+                val remainingSlots = NovaMediaHelper.MAX_STATUS_BATCH_ITEMS - mediaDrafts.size
+                if (remainingSlots <= 0) {
+                    localError = "Limite máximo de ${NovaMediaHelper.MAX_STATUS_PHOTOS} mídias por postagem atingido."
+                    processingMedia = false
+                    return@launch
+                }
+
+                val cappedUris = uris.take(remainingSlots)
+                var skippedByLimit = (uris.size - cappedUris.size).coerceAtLeast(0)
+                var skippedTooLong = 0
+                var skippedSizeBudget = 0
+                var lastFailureReason: String? = null
+                val added = mutableListOf<StatusDraftItem>()
+                var runningBytes = currentBatchBytes()
+
+                cappedUris.forEachIndexed { idx, uri ->
+                    processingLabel = if (cappedUris.size > 1) {
+                        "Preparando mídia ${idx + 1}/${cappedUris.size}..."
+                    } else {
+                        "Preparando mídia..."
+                    }
+                    val isVideo = NovaMediaHelper.isVideoUri(context, uri)
+                    val prepResult = if (isVideo) {
+                        NovaMediaHelper.prepareStatusVideo(context, uri)
+                    } else {
+                        NovaMediaHelper.prepareImage(context, uri)
+                    }
+                    prepResult.fold(
+                        onSuccess = { payload ->
+                            val bytes = payload.mediaBytes
+                            if (bytes == null || bytes.isEmpty()) {
+                                lastFailureReason = "Uma das mídias está vazia ou ilegível."
+                            } else if (runningBytes + bytes.size > NovaMediaHelper.MAX_STATUS_BATCH_TOTAL_BYTES) {
+                                skippedSizeBudget++
+                            } else {
+                                runningBytes += bytes.size
+                                added += StatusDraftItem(
+                                    mediaType = if (isVideo) StatusMediaType.VIDEO else StatusMediaType.IMAGE,
+                                    caption = "",
+                                    mediaBytes = bytes,
+                                    mediaThumbBytes = payload.mediaThumbBytes,
+                                    mediaMime = payload.mediaMime,
+                                    mediaDurationMs = payload.mediaDurationMs
+                                )
+                            }
+                        },
+                        onFailure = { err ->
+                            val msg = err.message.orEmpty()
+                            if (msg.contains("1 minuto", ignoreCase = true)) {
+                                skippedTooLong++
+                            } else if (msg.isNotBlank()) {
+                                lastFailureReason = msg
+                            }
+                        }
+                    )
+                }
+
+                if (added.isNotEmpty()) {
+                    val firstNewIndex = mediaDrafts.size
+                    mediaDrafts = mediaDrafts + added
+                    selectedDraftIndex = firstNewIndex
+                    activeTab = StatusComposerTab.MEDIA
+                }
+
+                val notes = mutableListOf<String>()
+                if (skippedTooLong > 0) {
+                    notes += if (skippedTooLong == 1) {
+                        "1 vídeo ignorado: o máximo no Status é 1 minuto (1:00)."
+                    } else {
+                        "$skippedTooLong vídeos ignorados: o máximo no Status é 1 minuto (1:00)."
+                    }
+                }
+                if (skippedByLimit > 0) {
+                    notes += "Limite de ${NovaMediaHelper.MAX_STATUS_PHOTOS} mídias por postagem atingido."
+                }
+                if (skippedSizeBudget > 0) {
+                    notes += "Limite de tamanho do lote atingido (45 MB). Publique este lote antes de adicionar mais vídeos."
+                }
+                if (notes.isEmpty() && added.isEmpty() && !lastFailureReason.isNullOrBlank()) {
+                    notes += lastFailureReason!!
+                }
+                if (notes.isNotEmpty()) {
+                    localError = notes.joinToString(" ")
+                }
                 processingMedia = false
             }
         }
@@ -314,14 +398,30 @@ fun StatusComposerOverlay(
         if (ok && !path.isNullOrBlank()) {
             scope.launch {
                 processingMedia = true
+                processingLabel = "Processando foto..."
                 localError = null
+                onClearError()
+                if (mediaDrafts.size >= NovaMediaHelper.MAX_STATUS_BATCH_ITEMS) {
+                    localError = "Limite máximo de ${NovaMediaHelper.MAX_STATUS_PHOTOS} mídias por postagem atingido."
+                    processingMedia = false
+                    return@launch
+                }
                 NovaMediaHelper.prepareImageFromFile(context, File(path)).fold(
                     onSuccess = { payload ->
-                        mediaMode = StatusMediaType.IMAGE
-                        mediaBytes = payload.mediaBytes
-                        mediaThumbBytes = null
-                        mediaMime = payload.mediaMime
-                        mediaDurationMs = 0L
+                        val bytes = payload.mediaBytes
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            val nextIdx = mediaDrafts.size
+                            mediaDrafts = mediaDrafts + StatusDraftItem(
+                                mediaType = StatusMediaType.IMAGE,
+                                caption = "",
+                                mediaBytes = bytes,
+                                mediaThumbBytes = null,
+                                mediaMime = payload.mediaMime,
+                                mediaDurationMs = 0L
+                            )
+                            selectedDraftIndex = nextIdx
+                            activeTab = StatusComposerTab.MEDIA
+                        }
                     },
                     onFailure = { localError = it.message ?: "Não foi possível usar a foto." }
                 )
@@ -331,21 +431,41 @@ fun StatusComposerOverlay(
     }
 
     val cameraVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo()
+        contract = CaptureStatusVideoContract(NovaMediaHelper.MAX_STATUS_VIDEO_DURATION_SEC)
     ) { ok ->
         val path = pendingCameraFilePath
         pendingCameraFilePath = null
         if (ok && !path.isNullOrBlank()) {
             scope.launch {
                 processingMedia = true
+                processingLabel = "Processando vídeo..."
                 localError = null
-                NovaMediaHelper.prepareVideoFromFile(context, File(path)).fold(
+                onClearError()
+                if (mediaDrafts.size >= NovaMediaHelper.MAX_STATUS_BATCH_ITEMS) {
+                    localError = "Limite máximo de ${NovaMediaHelper.MAX_STATUS_PHOTOS} mídias por postagem atingido."
+                    processingMedia = false
+                    return@launch
+                }
+                NovaMediaHelper.prepareStatusVideoFromFile(context, File(path)).fold(
                     onSuccess = { payload ->
-                        mediaMode = StatusMediaType.VIDEO
-                        mediaBytes = payload.mediaBytes
-                        mediaThumbBytes = payload.mediaThumbBytes
-                        mediaMime = payload.mediaMime
-                        mediaDurationMs = payload.mediaDurationMs
+                        val bytes = payload.mediaBytes
+                        if (bytes == null || bytes.isEmpty()) {
+                            localError = "Vídeo gravado vazio ou ilegível."
+                        } else if (currentBatchBytes() + bytes.size > NovaMediaHelper.MAX_STATUS_BATCH_TOTAL_BYTES) {
+                            localError = "Limite de tamanho do lote atingido (45 MB). Publique este lote antes de adicionar mais vídeos."
+                        } else {
+                            val nextIdx = mediaDrafts.size
+                            mediaDrafts = mediaDrafts + StatusDraftItem(
+                                mediaType = StatusMediaType.VIDEO,
+                                caption = "",
+                                mediaBytes = bytes,
+                                mediaThumbBytes = payload.mediaThumbBytes,
+                                mediaMime = payload.mediaMime,
+                                mediaDurationMs = payload.mediaDurationMs
+                            )
+                            selectedDraftIndex = nextIdx
+                            activeTab = StatusComposerTab.MEDIA
+                        }
                     },
                     onFailure = { localError = it.message ?: "Não foi possível usar o vídeo gravado." }
                 )
@@ -355,6 +475,10 @@ fun StatusComposerOverlay(
     }
 
     fun launchCamera(kind: String) {
+        if (mediaDrafts.size >= NovaMediaHelper.MAX_STATUS_BATCH_ITEMS) {
+            localError = "Limite máximo de ${NovaMediaHelper.MAX_STATUS_PHOTOS} mídias por postagem atingido."
+            return
+        }
         runCatching {
             if (kind == "VIDEO") {
                 val (uri, file) = NovaMediaHelper.createTempCameraVideoUri(context)
@@ -388,14 +512,29 @@ fun StatusComposerOverlay(
         }
     }
 
+    fun launchGalleryPicker() {
+        if (mediaDrafts.size >= NovaMediaHelper.MAX_STATUS_BATCH_ITEMS) {
+            localError = "Limite máximo de ${NovaMediaHelper.MAX_STATUS_PHOTOS} mídias por postagem atingido."
+            return
+        }
+        pickMultipleMediaLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+        )
+    }
+
+    val activePreviewBytes = when (activeDraft?.mediaType) {
+        StatusMediaType.IMAGE -> activeDraft.mediaBytes
+        StatusMediaType.VIDEO -> activeDraft.mediaThumbBytes
+        else -> null
+    }
     val previewBitmap = rememberDecodedBitmap(
-        cacheKey = "status_composer_${mediaMode.name}_${mediaBytes?.size}_${mediaThumbBytes?.size}",
-        bytes = if (mediaMode == StatusMediaType.IMAGE) mediaBytes else mediaThumbBytes
+        cacheKey = "status_composer_${activeDraft?.id}_${activePreviewBytes?.size}",
+        bytes = activePreviewBytes
     )
     val effectiveError = errorMessage ?: localError
-    val canPublish = when (mediaMode) {
-        StatusMediaType.TEXT -> caption.trim().isNotEmpty()
-        StatusMediaType.IMAGE, StatusMediaType.VIDEO -> mediaBytes != null && mediaBytes!!.isNotEmpty()
+    val canPublish = when (activeTab) {
+        StatusComposerTab.TEXT -> textCaption.trim().isNotEmpty()
+        StatusComposerTab.MEDIA -> mediaDrafts.isNotEmpty()
     } && !isPublishing && !processingMedia
 
     Box(
@@ -403,12 +542,12 @@ fun StatusComposerOverlay(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Live Full-Screen Background: Photo/Video preview OR Differentiated Art Canvas
-        if (mediaMode != StatusMediaType.TEXT && previewBitmap != null) {
+        // Live Full-Screen Background: Active Photo/Video preview OR Differentiated Art Canvas
+        if (activeTab == StatusComposerTab.MEDIA && activeDraft != null && previewBitmap != null) {
             Image(
                 bitmap = previewBitmap,
                 contentDescription = "Prévia do status",
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -420,10 +559,10 @@ fun StatusComposerOverlay(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.50f),
-                        0.28f to Color.Transparent,
-                        0.72f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.78f)
+                        0f to Color.Black.copy(alpha = 0.56f),
+                        0.26f to Color.Transparent,
+                        0.68f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.86f)
                     )
                 )
         )
@@ -436,7 +575,7 @@ fun StatusComposerOverlay(
                 .imePadding(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Toolbar + Mode Switcher
+            // Top Toolbar + Unified Mode Switcher (Mídia | Texto)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -460,7 +599,7 @@ fun StatusComposerOverlay(
                         }
                     }
 
-                    // Mode Switcher: Texto | Foto | Vídeo
+                    // Unified WhatsApp-style Mode Switcher: Mídia (Fotos & Vídeos) | Texto
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.48f),
@@ -471,34 +610,27 @@ fun StatusComposerOverlay(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             listOf(
-                                Triple(StatusMediaType.TEXT, "Texto", Icons.Rounded.TextFields),
-                                Triple(StatusMediaType.IMAGE, "Foto", Icons.Rounded.PhotoCamera),
-                                Triple(StatusMediaType.VIDEO, "Vídeo", Icons.Rounded.Videocam)
-                            ).forEach { (mode, label, icon) ->
-                                val active = mediaMode == mode
+                                Triple(StatusComposerTab.MEDIA, "Mídia", Icons.Rounded.PhotoLibrary),
+                                Triple(StatusComposerTab.TEXT, "Texto", Icons.Rounded.TextFields)
+                            ).forEach { (tab, label, icon) ->
+                                val active = activeTab == tab
                                 Surface(
                                     shape = CircleShape,
                                     color = if (active) colors.accent else Color.Transparent,
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .clickable(enabled = !isPublishing && !processingMedia) {
-                                            if (mediaMode != mode) {
-                                                mediaMode = mode
+                                            if (activeTab != tab) {
+                                                activeTab = tab
                                                 localError = null
                                                 onClearError()
-                                                if (mode == StatusMediaType.TEXT) {
-                                                    mediaBytes = null
-                                                    mediaThumbBytes = null
-                                                    mediaMime = null
-                                                    mediaDurationMs = 0L
-                                                }
                                             }
                                         }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                         Text(
@@ -512,10 +644,28 @@ fun StatusComposerOverlay(
                             }
                         }
                     }
+
+                    if (activeTab == StatusComposerTab.MEDIA && mediaDrafts.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                        ) {
+                            Text(
+                                text = "${safeSelectedIdx + 1}/${mediaDrafts.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.size(40.dp))
+                    }
                 }
 
-                // Font/Align/Size/Highlight Toolbar (always available for text or styled caption)
-                if (mediaMode == StatusMediaType.TEXT) {
+                // Font/Align/Size/Highlight Toolbar (Text mode)
+                if (activeTab == StatusComposerTab.TEXT) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -593,7 +743,7 @@ fun StatusComposerOverlay(
                 }
             }
 
-            // Center Canvas: WYSIWYG Text Editor OR Media Picker / Preview
+            // Center Canvas: WYSIWYG Text Editor OR Unified Multi-Media Picker / Preview
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -605,11 +755,11 @@ fun StatusComposerOverlay(
                     processingMedia -> {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
-                            Text("Preparando mídia...", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                            Text(processingLabel, style = MaterialTheme.typography.bodyMedium, color = Color.White)
                         }
                     }
 
-                    mediaMode == StatusMediaType.TEXT -> {
+                    activeTab == StatusComposerTab.TEXT -> {
                         val pillBg = when (textHighlight) {
                             StatusTextHighlight.NONE -> Color.Transparent
                             StatusTextHighlight.DARK_PILL -> Color.Black.copy(alpha = 0.62f)
@@ -619,11 +769,11 @@ fun StatusComposerOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(if (caption.isNotEmpty()) pillBg else Color.Transparent)
+                                .background(if (textCaption.isNotEmpty()) pillBg else Color.Transparent)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (caption.isEmpty()) {
+                            if (textCaption.isEmpty()) {
                                 Text(
                                     text = "Digite seu status...",
                                     style = activeStyle.copy(color = Color.White.copy(alpha = 0.58f)),
@@ -631,9 +781,9 @@ fun StatusComposerOverlay(
                                 )
                             }
                             BasicTextField(
-                                value = caption,
+                                value = textCaption,
                                 onValueChange = {
-                                    caption = it.take(280)
+                                    textCaption = it.take(280)
                                     if (errorMessage != null) onClearError()
                                 },
                                 enabled = !isPublishing,
@@ -645,84 +795,97 @@ fun StatusComposerOverlay(
                         }
                     }
 
-                    mediaBytes == null -> {
-                        // Empty Photo/Video Picker Card
+                    mediaDrafts.isEmpty() -> {
+                        // Unified Photos + Videos Picker Card (WhatsApp style)
                         Surface(
                             shape = RoundedCornerShape(24.dp),
-                            color = Color.Black.copy(alpha = 0.52f),
+                            color = Color.Black.copy(alpha = 0.56f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier.padding(22.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (mediaMode == StatusMediaType.IMAGE) Icons.Rounded.PhotoCamera else Icons.Rounded.Videocam,
+                                    imageVector = Icons.Rounded.PhotoLibrary,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(38.dp)
                                 )
                                 Text(
-                                    text = if (mediaMode == StatusMediaType.IMAGE) "Publicar foto no Status" else "Publicar vídeo no Status",
+                                    text = "Fotos e vídeos no Status",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                                Text(
+                                    text = "Selecione até ${NovaMediaHelper.MAX_STATUS_PHOTOS} fotos ou vídeos em uma única postagem · Vídeos de até 1 minuto",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    textAlign = TextAlign.Center
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = colors.accent,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable(enabled = !isPublishing) { launchGalleryPicker() }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 13.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Galeria (Fotos e Vídeos)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
-                                        color = colors.accent,
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(16.dp))
-                                            .clickable {
-                                                requestCamera(if (mediaMode == StatusMediaType.IMAGE) "PHOTO" else "VIDEO")
-                                            }
+                                            .clickable(enabled = !isPublishing) { requestCamera("PHOTO") }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(vertical = 12.dp),
+                                            modifier = Modifier.padding(vertical = 11.dp),
                                             horizontalArrangement = Arrangement.Center,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = if (mediaMode == StatusMediaType.IMAGE) Icons.Rounded.PhotoCamera else Icons.Rounded.Videocam,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = if (mediaMode == StatusMediaType.IMAGE) "Câmera" else "Gravar",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = Color.White
-                                            )
+                                            Text("Tirar foto", style = MaterialTheme.typography.labelMedium, color = Color.White)
                                         }
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
-                                        color = Color.White.copy(alpha = 0.16f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(16.dp))
-                                            .clickable {
-                                                if (mediaMode == StatusMediaType.IMAGE) {
-                                                    pickPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                                } else {
-                                                    pickVideoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                                }
-                                            }
+                                            .clickable(enabled = !isPublishing) { requestCamera("VIDEO") }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(vertical = 12.dp),
+                                            modifier = Modifier.padding(vertical = 11.dp),
                                             horizontalArrangement = Arrangement.Center,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Galeria", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                            Text("Gravar (1 min)", style = MaterialTheme.typography.labelMedium, color = Color.White)
                                         }
                                     }
                                 }
@@ -730,11 +893,10 @@ fun StatusComposerOverlay(
                         }
                     }
 
-                    mediaMode == StatusMediaType.VIDEO -> {
-                        // Video ready badge over thumbnail
+                    activeDraft?.mediaType == StatusMediaType.VIDEO -> {
                         Surface(
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.62f),
+                            color = Color.Black.copy(alpha = 0.65f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
                         ) {
                             Row(
@@ -744,7 +906,7 @@ fun StatusComposerOverlay(
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
                                 Text(
-                                    text = "Vídeo pronto · ${NovaMediaHelper.formatDuration(mediaDurationMs)}",
+                                    text = "Vídeo ${NovaMediaHelper.formatDuration(activeDraft.mediaDurationMs)} · ${NovaMediaHelper.formatFileSize(activeDraft.mediaBytes.size.toLong())}",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = Color.White
                                 )
@@ -754,7 +916,7 @@ fun StatusComposerOverlay(
                 }
             }
 
-            // Bottom Strip: Background Picker (Text mode) OR Caption Input & Replace Media (Photo/Video) + Publish
+            // Bottom Strip: Background Picker (Text) OR Filmstrip + Per-Slide Caption (Media) + Publish
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -779,7 +941,7 @@ fun StatusComposerOverlay(
                     }
                 }
 
-                if (mediaMode == StatusMediaType.TEXT) {
+                if (activeTab == StatusComposerTab.TEXT) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -822,58 +984,171 @@ fun StatusComposerOverlay(
                             }
                         }
                     }
-                } else if (mediaBytes != null) {
-                    // Optional caption input + swap media button for Photo/Video
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
+                } else if (activeDraft != null) {
+                    // WhatsApp-style Filmstrip Tray (up to 15 photos/videos)
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
-                                .padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (caption.isEmpty()) {
-                                Text("Adicionar legenda (opcional)...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.65f))
-                            }
-                            BasicTextField(
-                                value = caption,
-                                onValueChange = { caption = it.take(280) },
-                                singleLine = true,
-                                enabled = !isPublishing,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                                cursorBrush = SolidColor(Color.White),
-                                modifier = Modifier.fillMaxWidth()
+                        itemsIndexed(mediaDrafts, key = { _, item -> item.id }) { idx, item ->
+                            val isSelected = idx == safeSelectedIdx
+                            val thumbBytes = if (item.mediaType == StatusMediaType.IMAGE) item.mediaBytes else item.mediaThumbBytes
+                            val thumbBitmap = rememberDecodedBitmap(
+                                cacheKey = "status_strip_${item.id}_${thumbBytes?.size}",
+                                bytes = thumbBytes
                             )
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.16f),
-                            modifier = Modifier
-                                .height(46.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = !isPublishing) {
-                                    mediaBytes = null
-                                    mediaThumbBytes = null
-                                    mediaMime = null
-                                    mediaDurationMs = 0L
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        color = if (isSelected) colors.accent else Color.White.copy(alpha = 0.30f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .background(Color.Black.copy(alpha = 0.6f))
+                                    .clickable(enabled = !isPublishing) { selectedDraftIndex = idx }
+                            ) {
+                                if (thumbBitmap != null) {
+                                    Image(
+                                        bitmap = thumbBitmap,
+                                        contentDescription = "Mídia ${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                    }
                                 }
-                        ) {
-                            Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                                Text("Trocar", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                if (item.mediaType == StatusMediaType.VIDEO) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .fillMaxWidth()
+                                            .background(Color.Black.copy(alpha = 0.62f))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = "▶ ${NovaMediaHelper.formatDuration(item.mediaDurationMs)}",
+                                            fontSize = 9.sp,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (isSelected && !isPublishing) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(2.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.78f))
+                                            .clickable {
+                                                val updated = mediaDrafts.toMutableList().apply { removeAt(idx) }
+                                                mediaDrafts = updated
+                                                selectedDraftIndex = idx.coerceAtMost((updated.size - 1).coerceAtLeast(0))
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Remover mídia", tint = Color.White, modifier = Modifier.size(13.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        if (mediaDrafts.size < NovaMediaHelper.MAX_STATUS_BATCH_ITEMS && !isPublishing) {
+                            item(key = "add_gallery") {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(12.dp))
+                                        .clickable { launchGalleryPicker() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "Adicionar da galeria", tint = Color.White, modifier = Modifier.size(20.dp))
+                                        Text("Galeria", fontSize = 9.sp, color = Color.White.copy(alpha = 0.85f))
+                                    }
+                                }
+                            }
+                            item(key = "add_cam_photo") {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(12.dp))
+                                        .clickable { requestCamera("PHOTO") },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Rounded.PhotoCamera, contentDescription = "Tirar foto", tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Text("Foto", fontSize = 9.sp, color = Color.White.copy(alpha = 0.85f))
+                                    }
+                                }
+                            }
+                            item(key = "add_cam_video") {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(12.dp))
+                                        .clickable { requestCamera("VIDEO") },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Rounded.Videocam, contentDescription = "Gravar vídeo", tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Text("Vídeo", fontSize = 9.sp, color = Color.White.copy(alpha = 0.85f))
+                                    }
+                                }
                             }
                         }
                     }
+
+                    // Per-slide optional caption input
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(46.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (activeDraft.caption.isEmpty()) {
+                            val hint = if (activeDraft.mediaType == StatusMediaType.VIDEO) {
+                                "Legenda deste vídeo (opcional)..."
+                            } else {
+                                "Legenda desta foto (opcional)..."
+                            }
+                            Text(hint, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.65f))
+                        }
+                        BasicTextField(
+                            value = activeDraft.caption,
+                            onValueChange = { newText ->
+                                val trimmed = newText.take(280)
+                                mediaDrafts = mediaDrafts.mapIndexed { idx, item ->
+                                    if (idx == safeSelectedIdx) item.copy(caption = trimmed) else item
+                                }
+                            },
+                            singleLine = true,
+                            enabled = !isPublishing,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                            cursorBrush = SolidColor(Color.White),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
 
+                // Bottom Footer + Publish CTA
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -881,15 +1156,27 @@ fun StatusComposerOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val footerInfo = when (mediaMode) {
-                        StatusMediaType.TEXT -> "${caption.length}/280 · ${selectedArt.label} · ${fontStyle.label}"
-                        StatusMediaType.IMAGE -> if (mediaBytes != null) "Foto pronta · 24h" else "Escolha ou fotografe"
-                        StatusMediaType.VIDEO -> if (mediaBytes != null) "Vídeo ${NovaMediaHelper.formatDuration(mediaDurationMs)} · 24h" else "Escolha ou grave"
+                    val photoCount = mediaDrafts.count { it.mediaType == StatusMediaType.IMAGE }
+                    val videoCount = mediaDrafts.count { it.mediaType == StatusMediaType.VIDEO }
+                    val footerInfo = when {
+                        activeTab == StatusComposerTab.TEXT ->
+                            "${textCaption.length}/280 · ${selectedArt.label} · ${fontStyle.label}"
+                        mediaDrafts.isEmpty() ->
+                            "Até ${NovaMediaHelper.MAX_STATUS_PHOTOS} fotos · vídeos até 1 min"
+                        photoCount > 0 && videoCount > 0 ->
+                            "$photoCount foto(s) · $videoCount vídeo(s) · 24h"
+                        videoCount > 0 ->
+                            "$videoCount vídeo(s) (máx. 1 min) · 24h"
+                        else ->
+                            "$photoCount/${NovaMediaHelper.MAX_STATUS_PHOTOS} foto(s) · 24h"
                     }
                     Text(
                         text = footerInfo,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.78f)
+                        color = Color.White.copy(alpha = 0.80f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 10.dp)
                     )
 
                     Surface(
@@ -897,19 +1184,23 @@ fun StatusComposerOverlay(
                             .height(48.dp)
                             .clip(CircleShape)
                             .clickable(enabled = canPublish) {
-                                onPublish(
-                                    caption,
-                                    selectedArt,
-                                    fontStyle,
-                                    textAlign,
-                                    textSize,
-                                    textHighlight,
-                                    mediaMode,
-                                    mediaBytes,
-                                    mediaThumbBytes,
-                                    mediaMime,
-                                    mediaDurationMs
-                                )
+                                if (activeTab == StatusComposerTab.TEXT) {
+                                    onPublish(
+                                        textCaption,
+                                        selectedArt,
+                                        fontStyle,
+                                        textAlign,
+                                        textSize,
+                                        textHighlight,
+                                        StatusMediaType.TEXT,
+                                        null,
+                                        null,
+                                        null,
+                                        0L
+                                    )
+                                } else {
+                                    onPublishBatch(mediaDrafts)
+                                }
                             },
                         color = if (canPublish) colors.accent else Color.White.copy(alpha = 0.22f)
                     ) {
@@ -920,9 +1211,14 @@ fun StatusComposerOverlay(
                         ) {
                             if (isPublishing) {
                                 CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                                Text("Publicando...", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                Text(publishProgress ?: "Publicando...", color = Color.White, style = MaterialTheme.typography.labelLarge)
                             } else {
-                                Text("Publicar", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                val btnText = if (activeTab == StatusComposerTab.MEDIA && mediaDrafts.size > 1) {
+                                    "Publicar (${mediaDrafts.size})"
+                                } else {
+                                    "Publicar"
+                                }
+                                Text(btnText, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                 Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Publicar status", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }

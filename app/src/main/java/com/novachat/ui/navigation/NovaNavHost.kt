@@ -597,10 +597,12 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
         if (uiState.publishStatusDialogOpen) {
             com.novachat.ui.components.StatusComposerOverlay(
                 isPublishing = uiState.statusPublishing,
+                publishProgress = uiState.statusPublishProgress,
                 errorMessage = uiState.statusError,
                 onClearError = viewModel::clearStatusError,
                 onDismiss = { viewModel.setPublishStatusDialogOpen(false) },
-                onPublish = viewModel::publishStatus
+                onPublish = viewModel::publishStatus,
+                onPublishBatch = viewModel::publishStatusBatch
             )
         }
 
