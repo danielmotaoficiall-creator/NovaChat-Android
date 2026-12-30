@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -22,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,6 +53,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -69,8 +74,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Mic
@@ -93,7 +96,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,19 +107,32 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.novachat.data.AttachmentPayload
@@ -1024,6 +1042,14 @@ fun ChatDetailScreen(
         }
 
         // Messages Canvas with subtle Telegram-inspired geometric pattern
+        val showScrollToBottom by remember(chat.messages.size) {
+            derivedStateOf {
+                val total = listState.layoutInfo.totalItemsCount
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                total > 4 && lastVisible < total - 2
+            }
+        }
+
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val step = 30.dp.toPx()
@@ -1088,16 +1114,16 @@ fun ChatDetailScreen(
                     }
                 } else {
                     item(key = "e2e_badge") {
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
                             Surface(
                                 shape = CircleShape,
-                                color = colors.surface2.copy(alpha = 0.82f)
+                                color = colors.surface2.copy(alpha = 0.72f)
                             ) {
                                 Text(
-                                    text = "Hoje · Conversa privada",
+                                    text = "Conversa privada no NovaChat",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.text2,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    color = colors.text3,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
                                 )
                             }
                         }
@@ -1106,8 +1132,12 @@ fun ChatDetailScreen(
                     itemsIndexed(chat.messages, key = { _, m -> m.id }) { idx, msg ->
                         val prev = chat.messages.getOrNull(idx - 1)
                         val next = chat.messages.getOrNull(idx + 1)
-                        val samePrev = prev != null && prev.fromMe == msg.fromMe && prev.senderName == msg.senderName
-                        val sameNext = next != null && next.fromMe == msg.fromMe && next.senderName == msg.senderName
+                        val msgDay = chatDateKey(msg.createdAtMs)
+                        val prevDay = prev?.let { chatDateKey(it.createdAtMs) }
+                        val nextDay = next?.let { chatDateKey(it.createdAtMs) }
+                        val showDateHeader = msg.createdAtMs > 0L && (prev == null || msgDay != prevDay)
+                        val samePrev = !showDateHeader && prev != null && prev.fromMe == msg.fromMe && prev.senderName == msg.senderName
+                        val sameNext = next != null && nextDay == msgDay && next.fromMe == msg.fromMe && next.senderName == msg.senderName
                         val shape = if (msg.fromMe) {
                             RoundedCornerShape(
                                 topStart = 17.dp,
@@ -1128,301 +1158,366 @@ fun ChatDetailScreen(
                         val isPinnedMsg = chat.pinnedMessageId == msg.id
                         val bubblePadding = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 4.dp else 11.dp
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = if (samePrev) 1.dp else 6.dp),
-                            horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start
-                        ) {
-                            if (showActions) {
-                                Surface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = colors.surface1,
-                                    border = BorderStroke(1.dp, colors.borderStrong),
-                                    shadowElevation = 6.dp,
-                                    modifier = Modifier.padding(bottom = 4.dp)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (showDateHeader) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colors.surface2.copy(alpha = 0.86f)
                                     ) {
-                                        listOf("❤️", "🔥", "😂", "👍").forEach { emoji ->
-                                            Text(
-                                                text = emoji,
-                                                fontSize = 16.sp,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .clickable { onReactMessage(msg.id, emoji) }
-                                                    .padding(4.dp)
-                                            )
-                                        }
-                                        Box(Modifier.width(1.dp).height(16.dp).background(colors.borderStrong))
                                         Text(
-                                            text = "Resp.",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.accentText,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable { onStartReply(msg) }
-                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                            text = formatChatDateDivider(msg.createdAtMs),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.text2,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                         )
-                                        Icon(
-                                            Icons.Rounded.PushPin,
-                                            contentDescription = if (isPinnedMsg) "Desfixar mensagem" else "Fixar mensagem",
-                                            tint = if (isPinnedMsg) colors.accentText else colors.text1,
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .clickable { onTogglePinMessage(msg) }
-                                                .padding(3.dp)
-                                        )
-                                        Icon(
-                                            imageVector = if (msg.isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                            contentDescription = if (msg.isStarred) "Remover das favoritas" else "Salvar nas favoritas",
-                                            tint = if (msg.isStarred) Color(0xFFF59E0B) else colors.text1,
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .clickable { onToggleStarMessage(msg) }
-                                                .padding(3.dp)
-                                        )
-                                        if (msg.fromMe && msg.type == MessageType.TEXT) {
-                                            Icon(
-                                                Icons.Rounded.Edit,
-                                                contentDescription = "Editar mensagem",
-                                                tint = colors.text1,
-                                                modifier = Modifier
-                                                    .size(24.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable { onStartEditMessage(msg) }
-                                                    .padding(3.dp)
-                                            )
-                                        }
-                                        Icon(
-                                            Icons.Rounded.Share,
-                                            contentDescription = "Compartilhar mensagem",
-                                            tint = colors.text1,
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    onToggleMessageActions(msg.id)
-                                                    sharingMessage = msg
-                                                }
-                                                .padding(3.dp)
-                                        )
-                                        if (msg.fromMe) {
-                                            Icon(
-                                                Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Apagar mensagem",
-                                                tint = colors.coral,
-                                                modifier = Modifier
-                                                    .size(24.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable { onDeleteMessage(msg.id) }
-                                                    .padding(3.dp)
-                                            )
-                                        }
                                     }
                                 }
                             }
 
-                            val isActiveSearchMatch = activeMatchedMsgId == msg.id
-                            Box {
-                                Box(
+                            SwipeToReplyRow(
+                                enabled = !isBlocked,
+                                reducedMotion = reduced,
+                                onReplyTriggered = { onStartReply(msg) }
+                            ) {
+                                Column(
                                     modifier = Modifier
-                                        .widthIn(max = 304.dp)
-                                        .clip(shape)
-                                        .then(
-                                            if (msg.fromMe) {
-                                                Modifier
-                                                    .background(
-                                                        Brush.linearGradient(listOf(colors.sentBubbleStart, colors.sentBubbleEnd))
-                                                    )
-                                                    .then(
-                                                        if (isActiveSearchMatch) Modifier.border(2.dp, Color(0xFFF59E0B), shape)
-                                                        else Modifier
-                                                    )
-                                            } else {
-                                                Modifier
-                                                    .background(colors.recvBubble)
-                                                    .border(
-                                                        width = if (isActiveSearchMatch) 2.dp else 0.5.dp,
-                                                        color = when {
-                                                            isActiveSearchMatch -> Color(0xFFF59E0B)
-                                                            isPinnedMsg -> colors.accent
-                                                            else -> colors.border
-                                                        },
-                                                        shape = shape
-                                                    )
-                                            }
-                                        )
-                                        .combinedClickable(
-                                            onClick = { onToggleMessageActions(msg.id) },
-                                            onDoubleClick = { onLikeMessage(msg.id) },
-                                            onLongClick = { onToggleMessageActions(msg.id) }
-                                        )
+                                        .fillMaxWidth()
+                                        .padding(top = if (samePrev) 1.dp else 6.dp),
+                                    horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start
                                 ) {
-                                    Column {
-                                        if (msg.senderName != null && !samePrev) {
-                                            Text(
-                                                text = msg.senderName,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colors.accentText,
-                                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 7.dp)
-                                            )
-                                        }
-
-                                        msg.replyTo?.let { ref ->
+                                    if (showActions) {
+                                        Surface(
+                                            shape = RoundedCornerShape(22.dp),
+                                            color = colors.surface1,
+                                            border = BorderStroke(1.dp, colors.borderStrong),
+                                            shadowElevation = 6.dp,
+                                            modifier = Modifier.padding(bottom = 4.dp)
+                                        ) {
                                             Row(
-                                                modifier = Modifier
-                                                    .padding(start = 9.dp, end = 9.dp, top = 7.dp)
-                                                    .clip(RoundedCornerShape(9.dp))
-                                                    .background(Color.Black.copy(alpha = 0.18f))
-                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                            ) {
-                                                Box(
-                                                    Modifier
-                                                        .width(2.5.dp)
-                                                        .height(26.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (msg.fromMe) Color.White else colors.accent)
-                                                )
-                                                Column {
-                                                    Text(ref.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = if (msg.fromMe) Color.White else colors.accentText)
-                                                    Text(ref.preview, style = MaterialTheme.typography.labelSmall, color = if (msg.fromMe) Color.White.copy(alpha = 0.82f) else colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                }
-                                            }
-                                        }
-
-                                        Column(modifier = Modifier.padding(horizontal = bubblePadding, vertical = 7.dp)) {
-                                            RichMessageContent(
-                                                msg = msg,
-                                                isLoadingMedia = uiState.loadingMediaMessageId == msg.id,
-                                                voicePlayback = voicePlayback,
-                                                onOpenImage = { target ->
-                                                    val bytes = target.mediaBytes
-                                                    if (bytes != null) {
-                                                        onOpenImageLightbox(
-                                                            target.mediaFileName ?: "Foto",
-                                                            "${if (target.fromMe) "Você" else chat.name} · ${target.time}",
-                                                            bytes
-                                                        )
-                                                    } else if (target.mediaChunkCount > 0) {
-                                                        onDownloadMedia(target.id, target.mediaChunkCount) { downloaded ->
-                                                            onOpenImageLightbox(
-                                                                target.mediaFileName ?: "Foto",
-                                                                "${if (target.fromMe) "Você" else chat.name} · ${target.time}",
-                                                                downloaded
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                onOpenVideo = { target -> openMessageFile(target) },
-                                                onToggleAudio = { target ->
-                                                    val bytes = target.mediaBytes
-                                                    if (bytes != null && bytes.isNotEmpty()) {
-                                                        voicePlayer.togglePlay(context, target.id, bytes, scope, onShowMessage)
-                                                    } else {
-                                                        onDownloadMedia(target.id, target.mediaChunkCount) { downloaded ->
-                                                            voicePlayer.togglePlay(context, target.id, downloaded, scope, onShowMessage)
-                                                        }
-                                                    }
-                                                },
-                                                onCycleAudioSpeed = {
-                                                    val spd = voicePlayer.cyclePlaybackSpeed()
-                                                    val txt = if (spd == 1.5f) "1.5x" else "${spd.toInt()}x"
-                                                    onShowMessage("Velocidade do áudio: $txt")
-                                                },
-                                                onSeekAudio = { target, frac ->
-                                                    voicePlayer.seekToFraction(target.id, frac)
-                                                },
-                                                onOpenDocument = { target -> openMessageFile(target) },
-                                                onContactAction = { target ->
-                                                    when {
-                                                        !target.contactUid.isNullOrBlank() -> onOpenContactChat(target.contactUid)
-                                                        !target.contactPhone.isNullOrBlank() -> {
-                                                            NovaMediaHelper.openDialer(context, target.contactPhone).onFailure {
-                                                                onShowMessage(it.message ?: "Não foi possível abrir o discador.")
-                                                            }
-                                                        }
-                                                        else -> onShowMessage("Contato: ${target.contactName ?: "Contato"}")
-                                                    }
-                                                },
-                                                onVotePoll = onVotePoll,
-                                                onDoubleTapLike = { onLikeMessage(msg.id) },
-                                                onLongPressActions = { onToggleMessageActions(msg.id) }
-                                            )
-                                            Spacer(Modifier.height(3.dp))
-                                            Row(
-                                                modifier = Modifier
-                                                    .align(Alignment.End)
-                                                    .padding(horizontal = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 6.dp else 0.dp),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                                             ) {
-                                                if (msg.isStarred) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Star,
-                                                        contentDescription = "Favorita",
-                                                        tint = Color(0xFFF59E0B),
-                                                        modifier = Modifier.size(11.dp)
+                                                listOf("❤️", "🔥", "😂", "👍").forEach { emoji ->
+                                                    Text(
+                                                        text = emoji,
+                                                        fontSize = 16.sp,
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .clickable { onReactMessage(msg.id, emoji) }
+                                                            .padding(4.dp)
                                                     )
                                                 }
-                                                if (isPinnedMsg) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.PushPin,
-                                                        contentDescription = "Fixada",
-                                                        tint = if (msg.fromMe) Color.White.copy(alpha = 0.78f) else colors.accentText,
-                                                        modifier = Modifier.size(11.dp)
-                                                    )
-                                                }
-                                                val metaLabel = if (msg.isEdited) "editada ${msg.time}" else msg.time
+                                                Box(Modifier.width(1.dp).height(16.dp).background(colors.borderStrong))
                                                 Text(
-                                                    text = metaLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontSize = 11.sp,
-                                                    fontStyle = if (msg.isEdited) FontStyle.Italic else FontStyle.Normal,
-                                                    color = if (msg.fromMe) Color.White.copy(alpha = 0.78f) else colors.text3
+                                                    text = "Resp.",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colors.accentText,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .clickable { onStartReply(msg) }
+                                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                )
+                                                Icon(
+                                                    Icons.Rounded.PushPin,
+                                                    contentDescription = if (isPinnedMsg) "Desfixar mensagem" else "Fixar mensagem",
+                                                    tint = if (isPinnedMsg) colors.accentText else colors.text1,
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { onTogglePinMessage(msg) }
+                                                        .padding(3.dp)
+                                                )
+                                                Icon(
+                                                    imageVector = if (msg.isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                                    contentDescription = if (msg.isStarred) "Remover das favoritas" else "Salvar nas favoritas",
+                                                    tint = if (msg.isStarred) Color(0xFFF59E0B) else colors.text1,
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { onToggleStarMessage(msg) }
+                                                        .padding(3.dp)
+                                                )
+                                                if (msg.fromMe && msg.type == MessageType.TEXT) {
+                                                    Icon(
+                                                        Icons.Rounded.Edit,
+                                                        contentDescription = "Editar mensagem",
+                                                        tint = colors.text1,
+                                                        modifier = Modifier
+                                                            .size(24.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { onStartEditMessage(msg) }
+                                                            .padding(3.dp)
+                                                    )
+                                                }
+                                                Icon(
+                                                    Icons.Rounded.Share,
+                                                    contentDescription = "Compartilhar mensagem",
+                                                    tint = colors.text1,
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            onToggleMessageActions(msg.id)
+                                                            sharingMessage = msg
+                                                        }
+                                                        .padding(3.dp)
                                                 )
                                                 if (msg.fromMe) {
                                                     Icon(
-                                                        imageVector = if (msg.isRead) Icons.Rounded.DoneAll else Icons.Rounded.Done,
-                                                        contentDescription = if (msg.isRead) "Lida" else "Enviada",
-                                                        tint = if (msg.isRead) colors.online else Color.White.copy(alpha = 0.78f),
-                                                        modifier = Modifier.size(14.dp)
+                                                        Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "Apagar mensagem",
+                                                        tint = colors.coral,
+                                                        modifier = Modifier
+                                                            .size(24.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { onDeleteMessage(msg.id) }
+                                                            .padding(3.dp)
                                                     )
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                if (msg.reaction != null) {
-                                    val badgeText = if (msg.reactionCount > 1) "${msg.reaction} ${msg.reactionCount}" else msg.reaction
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colors.surface1,
-                                        border = BorderStroke(1.dp, colors.borderStrong),
-                                        modifier = Modifier
-                                            .align(if (msg.fromMe) Alignment.BottomStart else Alignment.BottomEnd)
-                                            .padding(top = 4.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onLikeMessage(msg.id) }
-                                    ) {
-                                        Text(
-                                            text = badgeText,
-                                            fontSize = 12.sp,
-                                            color = colors.text1,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
+                                    val isActiveSearchMatch = activeMatchedMsgId == msg.id
+                                    Box {
+                                        Box(
+                                            modifier = Modifier
+                                                .widthIn(max = 304.dp)
+                                                .clip(shape)
+                                                .then(
+                                                    if (msg.fromMe) {
+                                                        Modifier
+                                                            .background(
+                                                                Brush.linearGradient(listOf(colors.sentBubbleStart, colors.sentBubbleEnd))
+                                                            )
+                                                            .then(
+                                                                if (isActiveSearchMatch) Modifier.border(2.dp, Color(0xFFF59E0B), shape)
+                                                                else Modifier
+                                                            )
+                                                    } else {
+                                                        Modifier
+                                                            .background(colors.recvBubble)
+                                                            .border(
+                                                                width = if (isActiveSearchMatch) 2.dp else 0.5.dp,
+                                                                color = when {
+                                                                    isActiveSearchMatch -> Color(0xFFF59E0B)
+                                                                    isPinnedMsg -> colors.accent
+                                                                    else -> colors.border
+                                                                },
+                                                                shape = shape
+                                                            )
+                                                    }
+                                                )
+                                                .combinedClickable(
+                                                    onClick = { onToggleMessageActions(msg.id) },
+                                                    onDoubleClick = { onLikeMessage(msg.id) },
+                                                    onLongClick = { onToggleMessageActions(msg.id) }
+                                                )
+                                        ) {
+                                            Column {
+                                                if (msg.senderName != null && !samePrev) {
+                                                    Text(
+                                                        text = msg.senderName,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = colors.accentText,
+                                                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 7.dp)
+                                                    )
+                                                }
+
+                                                msg.replyTo?.let { ref ->
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .padding(start = 9.dp, end = 9.dp, top = 7.dp)
+                                                            .clip(RoundedCornerShape(9.dp))
+                                                            .background(Color.Black.copy(alpha = 0.18f))
+                                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                    ) {
+                                                        Box(
+                                                            Modifier
+                                                                .width(2.5.dp)
+                                                                .height(26.dp)
+                                                                .clip(CircleShape)
+                                                                .background(if (msg.fromMe) Color.White else colors.accent)
+                                                        )
+                                                        Column {
+                                                            Text(ref.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = if (msg.fromMe) Color.White else colors.accentText)
+                                                            Text(ref.preview, style = MaterialTheme.typography.labelSmall, color = if (msg.fromMe) Color.White.copy(alpha = 0.82f) else colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                    }
+                                                }
+
+                                                Column(modifier = Modifier.padding(horizontal = bubblePadding, vertical = 7.dp)) {
+                                                    RichMessageContent(
+                                                        msg = msg,
+                                                        isLoadingMedia = uiState.loadingMediaMessageId == msg.id,
+                                                        voicePlayback = voicePlayback,
+                                                        onOpenImage = { target ->
+                                                            val bytes = target.mediaBytes
+                                                            if (bytes != null) {
+                                                                onOpenImageLightbox(
+                                                                    target.mediaFileName ?: "Foto",
+                                                                    "${if (target.fromMe) "Você" else chat.name} · ${target.time}",
+                                                                    bytes
+                                                                )
+                                                            } else if (target.mediaChunkCount > 0) {
+                                                                onDownloadMedia(target.id, target.mediaChunkCount) { downloaded ->
+                                                                    onOpenImageLightbox(
+                                                                        target.mediaFileName ?: "Foto",
+                                                                        "${if (target.fromMe) "Você" else chat.name} · ${target.time}",
+                                                                        downloaded
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        onOpenVideo = { target -> openMessageFile(target) },
+                                                        onToggleAudio = { target ->
+                                                            val bytes = target.mediaBytes
+                                                            if (bytes != null && bytes.isNotEmpty()) {
+                                                                voicePlayer.togglePlay(context, target.id, bytes, scope, onShowMessage)
+                                                            } else {
+                                                                onDownloadMedia(target.id, target.mediaChunkCount) { downloaded ->
+                                                                    voicePlayer.togglePlay(context, target.id, downloaded, scope, onShowMessage)
+                                                                }
+                                                            }
+                                                        },
+                                                        onCycleAudioSpeed = {
+                                                            val spd = voicePlayer.cyclePlaybackSpeed()
+                                                            val txt = if (spd == 1.5f) "1.5x" else "${spd.toInt()}x"
+                                                            onShowMessage("Velocidade do áudio: $txt")
+                                                        },
+                                                        onSeekAudio = { target, frac ->
+                                                            voicePlayer.seekToFraction(target.id, frac)
+                                                        },
+                                                        onOpenDocument = { target -> openMessageFile(target) },
+                                                        onContactAction = { target ->
+                                                            when {
+                                                                !target.contactUid.isNullOrBlank() -> onOpenContactChat(target.contactUid)
+                                                                !target.contactPhone.isNullOrBlank() -> {
+                                                                    NovaMediaHelper.openDialer(context, target.contactPhone).onFailure {
+                                                                        onShowMessage(it.message ?: "Não foi possível abrir o discador.")
+                                                                    }
+                                                                }
+                                                                else -> onShowMessage("Contato: ${target.contactName ?: "Contato"}")
+                                                            }
+                                                        },
+                                                        onVotePoll = onVotePoll,
+                                                        onDoubleTapLike = { onLikeMessage(msg.id) },
+                                                        onLongPressActions = { onToggleMessageActions(msg.id) }
+                                                    )
+                                                    Spacer(Modifier.height(3.dp))
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .align(Alignment.End)
+                                                            .padding(horizontal = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 6.dp else 0.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        if (msg.isStarred) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Star,
+                                                                contentDescription = "Favorita",
+                                                                tint = Color(0xFFF59E0B),
+                                                                modifier = Modifier.size(11.dp)
+                                                            )
+                                                        }
+                                                        if (isPinnedMsg) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.PushPin,
+                                                                contentDescription = "Fixada",
+                                                                tint = if (msg.fromMe) Color.White.copy(alpha = 0.78f) else colors.accentText,
+                                                                modifier = Modifier.size(11.dp)
+                                                            )
+                                                        }
+                                                        val metaLabel = if (msg.isEdited) "editada ${msg.time}" else msg.time
+                                                        Text(
+                                                            text = metaLabel,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontSize = 11.sp,
+                                                            fontStyle = if (msg.isEdited) FontStyle.Italic else FontStyle.Normal,
+                                                            color = if (msg.fromMe) Color.White.copy(alpha = 0.78f) else colors.text3
+                                                        )
+                                                        if (msg.fromMe) {
+                                                            Icon(
+                                                                imageVector = if (msg.isRead) Icons.Rounded.DoneAll else Icons.Rounded.Done,
+                                                                contentDescription = if (msg.isRead) "Lida" else "Enviada",
+                                                                tint = if (msg.isRead) colors.online else Color.White.copy(alpha = 0.78f),
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (msg.reaction != null) {
+                                            val badgeText = if (msg.reactionCount > 1) "${msg.reaction} ${msg.reactionCount}" else msg.reaction
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = colors.surface1,
+                                                border = BorderStroke(1.dp, colors.borderStrong),
+                                                modifier = Modifier
+                                                    .align(if (msg.fromMe) Alignment.BottomStart else Alignment.BottomEnd)
+                                                    .padding(top = 4.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable { onLikeMessage(msg.id) }
+                                            ) {
+                                                Text(
+                                                    text = badgeText,
+                                                    fontSize = 12.sp,
+                                                    color = colors.text1,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Floating Telegram Scroll-to-Bottom Button
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScrollToBottom,
+                enter = fadeIn(NovaMotion.fastTween(reduced)) + scaleIn(NovaMotion.fastTween(reduced), initialScale = 0.85f),
+                exit = fadeOut(NovaMotion.fastTween(reduced)) + scaleOut(NovaMotion.fastTween(reduced), targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 12.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val target = listState.layoutInfo.totalItemsCount - 1
+                            if (target >= 0) {
+                                scope.launch { listState.animateScrollToItem(target) }
+                            }
+                        },
+                    shape = CircleShape,
+                    color = colors.surface1,
+                    border = BorderStroke(1.dp, colors.borderStrong),
+                    shadowElevation = 5.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Ir para as mensagens mais recentes",
+                            tint = colors.text1,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                 }
             }
@@ -1688,3 +1783,111 @@ fun ChatDetailScreen(
         }
     }
 }
+
+@Composable
+private fun SwipeToReplyRow(
+    enabled: Boolean,
+    reducedMotion: Boolean,
+    onReplyTriggered: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val colors = NovaTheme.colors
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val triggerPx = with(density) { 52.dp.toPx() }
+    val maxDragPx = with(density) { 74.dp.toPx() }
+    var rawOffsetX by remember { mutableFloatStateOf(0f) }
+    var crossedThreshold by remember { mutableStateOf(false) }
+
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = rawOffsetX,
+        animationSpec = NovaMotion.tactileSpring(reducedMotion),
+        label = "swipeReplyOffset"
+    )
+    val progress = (-animatedOffsetX / triggerPx).coerceIn(0f, 1f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (crossedThreshold) {
+                                    onReplyTriggered()
+                                }
+                                rawOffsetX = 0f
+                                crossedThreshold = false
+                            },
+                            onDragCancel = {
+                                rawOffsetX = 0f
+                                crossedThreshold = false
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                val next = (rawOffsetX + dragAmount).coerceIn(-maxDragPx, 0f)
+                                rawOffsetX = next
+                                val nowCrossed = -next >= triggerPx
+                                if (nowCrossed && !crossedThreshold) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                crossedThreshold = nowCrossed
+                            }
+                        )
+                    }
+                } else Modifier
+            )
+    ) {
+        if (progress > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+                    .size(34.dp)
+                    .scale(0.65f + 0.35f * progress)
+                    .alpha(progress)
+                    .clip(CircleShape)
+                    .background(if (crossedThreshold) colors.accent else colors.surface2),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Reply,
+                    contentDescription = "Responder",
+                    tint = if (crossedThreshold) Color.White else colors.text2,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
+        ) {
+            content()
+        }
+    }
+}
+
+private fun chatDateKey(epochMs: Long): Long {
+    if (epochMs <= 0L) return 0L
+    return runCatching {
+        Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+    }.getOrDefault(0L)
+}
+
+private fun formatChatDateDivider(epochMs: Long): String {
+    if (epochMs <= 0L) return "Hoje"
+    return runCatching {
+        val zone = ZoneId.systemDefault()
+        val msgDate = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+        val today = LocalDate.now(zone)
+        when {
+            msgDate == today -> "Hoje"
+            msgDate == today.minusDays(1) -> "Ontem"
+            msgDate.year == today.year -> msgDate.format(DateTimeFormatter.ofPattern("d 'de' MMM", Locale("pt", "BR")))
+            else -> msgDate.format(DateTimeFormatter.ofPattern("d 'de' MMM 'de' yyyy", Locale("pt", "BR")))
+        }
+    }.getOrDefault("Hoje")
+}
+

@@ -67,7 +67,6 @@ import com.novachat.ui.components.AvatarBadge
 import com.novachat.ui.components.EditGroupDialog
 import com.novachat.ui.components.NovaAnchoredMenu
 import com.novachat.ui.components.NovaAnchoredMenuEntry
-import com.novachat.ui.components.NovaFloatingCircleButton
 import com.novachat.ui.components.NovaTactileActionTile
 import com.novachat.ui.components.buildMuteMenuEntries
 import com.novachat.ui.theme.NovaTheme
@@ -215,78 +214,116 @@ fun GroupDetailScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
-            .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Floating circular top chrome
-        Row(
+        // Telegram-style surface1 top header
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .background(colors.surface1)
+                .statusBarsPadding()
         ) {
-            NovaFloatingCircleButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Voltar",
-                onClick = onBack
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { onBack() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Voltar",
+                            tint = colors.text1,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Text(
+                        text = "Grupo",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text1
+                    )
+                }
 
-            Box {
-                NovaFloatingCircleButton(
-                    icon = Icons.Rounded.MoreVert,
-                    contentDescription = "Mais opções do grupo",
-                    onClick = { showOverflowMenu = true }
-                )
-                NovaAnchoredMenu(
-                    expanded = showOverflowMenu,
-                    onDismiss = { showOverflowMenu = false },
-                    entries = buildList {
-                        if (group.isMeAdmin) {
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { showOverflowMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Mais opções do grupo",
+                            tint = colors.text1,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    NovaAnchoredMenu(
+                        expanded = showOverflowMenu,
+                        onDismiss = { showOverflowMenu = false },
+                        entries = buildList {
+                            if (group.isMeAdmin) {
+                                add(
+                                    NovaAnchoredMenuEntry(
+                                        label = "Editar grupo",
+                                        icon = Icons.Outlined.Edit,
+                                        onClick = { showEditDialog = true }
+                                    )
+                                )
+                                add(
+                                    NovaAnchoredMenuEntry(
+                                        label = "Adicionar membros",
+                                        icon = Icons.Outlined.PersonAdd,
+                                        onClick = { showAddMembersDialog = true }
+                                    )
+                                )
+                            }
                             add(
                                 NovaAnchoredMenuEntry(
-                                    label = "Editar grupo",
-                                    icon = Icons.Outlined.Edit,
-                                    onClick = { showEditDialog = true }
+                                    label = "Copiar link de convite",
+                                    icon = Icons.Outlined.ContentCopy,
+                                    onClick = { onCopyInvite(group.inviteLink) }
                                 )
                             )
                             add(
                                 NovaAnchoredMenuEntry(
-                                    label = "Adicionar membros",
-                                    icon = Icons.Outlined.PersonAdd,
-                                    onClick = { showAddMembersDialog = true }
+                                    label = "Buscar no grupo",
+                                    icon = Icons.Outlined.Search,
+                                    onClick = { onSearchInGroup(group.name) }
+                                )
+                            )
+                            add(
+                                NovaAnchoredMenuEntry(
+                                    label = "Mídia compartilhada",
+                                    icon = Icons.Outlined.PhotoLibrary,
+                                    onClick = onOpenMedia
                                 )
                             )
                         }
-                        add(
-                            NovaAnchoredMenuEntry(
-                                label = "Copiar link de convite",
-                                icon = Icons.Outlined.ContentCopy,
-                                onClick = { onCopyInvite(group.inviteLink) }
-                            )
-                        )
-                        add(
-                            NovaAnchoredMenuEntry(
-                                label = "Buscar no grupo",
-                                icon = Icons.Outlined.Search,
-                                onClick = { onSearchInGroup(group.name) }
-                            )
-                        )
-                        add(
-                            NovaAnchoredMenuEntry(
-                                label = "Mídia compartilhada",
-                                icon = Icons.Outlined.PhotoLibrary,
-                                onClick = onOpenMedia
-                            )
-                        )
-                    }
-                )
+                    )
+                }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.border)
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             item(key = "group_hero") {

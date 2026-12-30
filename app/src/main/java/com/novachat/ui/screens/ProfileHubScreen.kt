@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.QrCode2
@@ -99,6 +100,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun ProfileHubScreen(
     uiState: NovaUiState,
+    onOpenDrawer: () -> Unit = {},
     onOpenQr: () -> Unit,
     onSelectPresence: (UserPresence) -> Unit,
     onUpdateProfile: (displayName: String, bio: String, avatarBytes: ByteArray?, removeAvatar: Boolean, onDone: () -> Unit) -> Unit,
@@ -244,73 +246,122 @@ fun ProfileHubScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
-            .statusBarsPadding()
     ) {
-        // Floating circular top chrome
-        Row(
+        // Telegram Settings Top Bar with Drawer Menu (☰)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .background(colors.surface1)
+                .statusBarsPadding()
         ) {
-            Text(
-                text = "Você",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.text1,
-                modifier = Modifier.padding(start = 4.dp)
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NovaFloatingCircleButton(
-                    icon = Icons.Rounded.QrCode2,
-                    contentDescription = "Meu QR",
-                    onClick = onOpenQr
-                )
-                Box {
-                    NovaFloatingCircleButton(
-                        icon = Icons.Rounded.MoreVert,
-                        contentDescription = "Mais opções da conta",
-                        onClick = { showOverflowMenu = true }
-                    )
-                    NovaAnchoredMenu(
-                        expanded = showOverflowMenu,
-                        onDismiss = { showOverflowMenu = false },
-                        entries = listOf(
-                            NovaAnchoredMenuEntry(
-                                label = "Editar perfil",
-                                icon = Icons.Outlined.Edit,
-                                onClick = { showEditProfile = true }
-                            ),
-                            NovaAnchoredMenuEntry(
-                                label = "Fazer backup",
-                                icon = Icons.Outlined.Backup,
-                                onClick = { backupDialogMode = BackupDialogMode.EXPORT }
-                            ),
-                            NovaAnchoredMenuEntry(
-                                label = "Restaurar backup",
-                                icon = Icons.Outlined.Restore,
-                                onClick = { backupDialogMode = BackupDialogMode.IMPORT }
-                            ),
-                            NovaAnchoredMenuEntry(
-                                label = "Meu código QR",
-                                icon = Icons.Outlined.QrCode2,
-                                onClick = onOpenQr
-                            ),
-                            NovaAnchoredMenuEntry(
-                                label = "Excluir conta",
-                                icon = Icons.Outlined.DeleteForever,
-                                destructive = true,
-                                onClick = { showDeleteAccount = true }
-                            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { onOpenDrawer() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Menu,
+                            contentDescription = "Abrir menu",
+                            tint = colors.text1,
+                            modifier = Modifier.size(23.dp)
                         )
+                    }
+                    Text(
+                        text = "Configurações",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text1
                     )
                 }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { onOpenQr() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = "Meu QR",
+                            tint = colors.text1,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .clickable { showOverflowMenu = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Mais opções da conta",
+                                tint = colors.text1,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        NovaAnchoredMenu(
+                            expanded = showOverflowMenu,
+                            onDismiss = { showOverflowMenu = false },
+                            entries = listOf(
+                                NovaAnchoredMenuEntry(
+                                    label = "Editar perfil",
+                                    icon = Icons.Outlined.Edit,
+                                    onClick = { showEditProfile = true }
+                                ),
+                                NovaAnchoredMenuEntry(
+                                    label = "Fazer backup",
+                                    icon = Icons.Outlined.Backup,
+                                    onClick = { backupDialogMode = BackupDialogMode.EXPORT }
+                                ),
+                                NovaAnchoredMenuEntry(
+                                    label = "Restaurar backup",
+                                    icon = Icons.Outlined.Restore,
+                                    onClick = { backupDialogMode = BackupDialogMode.IMPORT }
+                                ),
+                                NovaAnchoredMenuEntry(
+                                    label = "Meu código QR",
+                                    icon = Icons.Outlined.QrCode2,
+                                    onClick = onOpenQr
+                                ),
+                                NovaAnchoredMenuEntry(
+                                    label = "Excluir conta",
+                                    icon = Icons.Outlined.DeleteForever,
+                                    destructive = true,
+                                    onClick = { showDeleteAccount = true }
+                                )
+                            )
+                        )
+                    }
+                }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.border)
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 124.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // Centered Circular Hero Identity (matching reference layout)

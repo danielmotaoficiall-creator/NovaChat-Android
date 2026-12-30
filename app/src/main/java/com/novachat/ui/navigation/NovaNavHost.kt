@@ -525,6 +525,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             composable(NovaRoutes.PROFILE) {
                 ProfileHubScreen(
                     uiState = uiState,
+                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
                     onOpenQr = { viewModel.setQrSheetOpen(true) },
                     onSelectPresence = viewModel::setUserPresence,
                     onUpdateProfile = viewModel::updateUserProfile,

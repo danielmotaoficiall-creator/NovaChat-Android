@@ -90,117 +90,187 @@ fun GlobalSearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
-            .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
     ) {
+        // Telegram-style Top Search Bar + Underline Scope Tabs
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .background(colors.surface1)
+                .statusBarsPadding()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Box(
-                    modifier = Modifier.size(40.dp).clip(CircleShape).clickable { onBack() },
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable { onBack() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = colors.text1)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = colors.text1, modifier = Modifier.size(22.dp))
                 }
-                Surface(
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = CircleShape,
-                    color = colors.surface1,
-                    border = BorderStroke(1.dp, colors.borderStrong)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    if (uiState.globalQuery.isEmpty()) {
+                        Text("Buscar no NovaChat", style = MaterialTheme.typography.bodyLarge, color = colors.text3)
+                    }
+                    BasicTextField(
+                        value = uiState.globalQuery,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text1),
+                        cursorBrush = SolidColor(colors.accent),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (uiState.globalQuery.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onQueryChange("") },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.text3, modifier = Modifier.size(18.dp))
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (uiState.globalQuery.isEmpty()) {
-                                Text("Buscar em todo o NovaChat...", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
-                            }
-                            BasicTextField(
-                                value = uiState.globalQuery,
-                                onValueChange = onQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text1),
-                                cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        if (uiState.globalQuery.isNotEmpty()) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = "Limpar busca",
-                                tint = colors.text3,
-                                modifier = Modifier.size(18.dp).clickable { onQueryChange("") }
-                            )
-                        }
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Limpar busca",
+                            tint = colors.text2,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
 
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 items(scopes) { sc ->
                     val act = uiState.globalScope == sc
-                    Surface(
-                        modifier = Modifier.clip(CircleShape).clickable { onSelectScope(sc) },
-                        color = if (act) colors.accent else colors.surface1,
-                        border = if (act) null else BorderStroke(1.dp, colors.border)
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                            .clickable { onSelectScope(sc) }
+                            .padding(horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(sc, style = MaterialTheme.typography.labelMedium, color = if (act) Color.White else colors.text2, modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp))
+                        Text(
+                            text = sc,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (act) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (act) colors.accentText else colors.text3,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(if (act) 32.dp else 0.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                .background(if (act) colors.accent else Color.Transparent)
+                        )
                     }
                 }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.border)
         }
-        HorizontalDivider(color = colors.border)
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(bottom = 28.dp)
         ) {
             if (q.isEmpty()) {
-                item(key = "recent_searches") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("BUSCAS RECENTES", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            uiState.recentSearches.forEach { term ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = colors.surface1,
-                                    border = BorderStroke(1.dp, colors.border)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                if (uiState.contacts.isNotEmpty()) {
+                    item(key = "frequent_people") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Pessoas frequentes",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.accentText,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(uiState.contacts.take(8), key = { it.id }) { ct ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(60.dp)
+                                            .clickable { onOpenChat(ct.id) },
+                                        horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Text(term, style = MaterialTheme.typography.labelMedium, color = colors.text1, modifier = Modifier.clickable { onQueryChange(term) })
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remover", tint = colors.text3, modifier = Modifier.size(14.dp).clickable { onRemoveRecent(term) })
+                                        AvatarBadge(
+                                            avatar = ct.avatar,
+                                            size = 52.dp,
+                                            cornerRadius = 26.dp,
+                                            presence = ct.presence,
+                                            onlineDotBorderColor = colors.canvas
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = ct.name.substringBefore(" "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.text2,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
                         }
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.border)
                     }
                 }
 
-                item(key = "frequent_people") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("PESSOAS FREQUENTES", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(uiState.contacts.take(5), key = { it.id }) { ct ->
-                                Column(
-                                    modifier = Modifier.width(56.dp).clickable { onOpenChat(ct.id) },
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    AvatarBadge(avatar = ct.avatar, size = 48.dp, cornerRadius = 16.dp)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(ct.name.substringBefore(" "), style = MaterialTheme.typography.labelSmall, color = colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (uiState.recentSearches.isNotEmpty()) {
+                    item(key = "recent_searches") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Buscas recentes",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.accentText
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                uiState.recentSearches.forEach { term ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colors.surface1,
+                                        border = BorderStroke(0.5.dp, colors.border)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(term, style = MaterialTheme.typography.labelMedium, color = colors.text1, modifier = Modifier.clickable { onQueryChange(term) })
+                                            Icon(Icons.Rounded.Close, contentDescription = "Remover", tint = colors.text3, modifier = Modifier.size(14.dp).clickable { onRemoveRecent(term) })
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -209,108 +279,158 @@ fun GlobalSearchScreen(
             } else if (totalFound == 0) {
                 item(key = "empty_search") {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text("Nenhum resultado para \"$q\"", style = MaterialTheme.typography.titleMedium, color = colors.text1)
                         Spacer(Modifier.height(4.dp))
-                        Text("Tente \"Compose\", \"Ana\" ou \"Mantiqueira\".", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                        Text("Tente buscar por outro nome, @usuario ou trecho de mensagem.", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                     }
                 }
             } else {
                 if (showSec("Pessoas") && people.isNotEmpty()) {
                     item(key = "h_people") {
-                        Text("PESSOAS (${people.size})", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
+                        Text(
+                            text = "Pessoas (${people.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accentText,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                        )
                     }
                     items(people, key = { "sp_${it.id}" }) { ct ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onOpenChat(ct.id) },
-                            color = colors.surface1,
-                            border = BorderStroke(1.dp, colors.border)
-                        ) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                AvatarBadge(avatar = ct.avatar, size = 42.dp, cornerRadius = 14.dp)
-                                Column {
-                                    Text(highlightedMatch(ct.name, q, colors.accentSoft, colors.accentText), style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                                    Text("${ct.role} · ${ct.statusText}", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenChat(ct.id) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AvatarBadge(avatar = ct.avatar, size = 46.dp, cornerRadius = 23.dp, presence = ct.presence, onlineDotBorderColor = colors.canvas)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(highlightedMatch(ct.name, q, colors.accentSoft, colors.accentText), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.text1)
+                                    Text("${ct.role} · ${ct.statusText}", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                                 }
                             }
+                            HorizontalDivider(modifier = Modifier.padding(start = 72.dp), thickness = 0.5.dp, color = colors.border)
                         }
                     }
                 }
 
                 if (showSec("Mensagens") && messages.isNotEmpty()) {
                     item(key = "h_msgs") {
-                        Text("MENSAGENS (${messages.size})", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
+                        Text(
+                            text = "Mensagens (${messages.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accentText,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                        )
                     }
                     items(messages) { (chat, text, time) ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onOpenChat(chat.id) },
-                            color = colors.surface1,
-                            border = BorderStroke(1.dp, colors.border)
-                        ) {
-                            Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AvatarBadge(avatar = chat.avatar, size = 38.dp, cornerRadius = 12.dp)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenChat(chat.id) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                AvatarBadge(avatar = chat.avatar, size = 46.dp, cornerRadius = 23.dp)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(chat.name, style = MaterialTheme.typography.labelLarge, color = colors.text1)
+                                        Text(chat.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.text1)
                                         Text(time, style = MaterialTheme.typography.labelSmall, color = colors.text3)
                                     }
                                     Spacer(Modifier.height(2.dp))
                                     Text(highlightedMatch(text, q, colors.accentSoft, colors.accentText), style = MaterialTheme.typography.bodyMedium, color = colors.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
+                            HorizontalDivider(modifier = Modifier.padding(start = 72.dp), thickness = 0.5.dp, color = colors.border)
                         }
                     }
                 }
 
                 if (showSec("Arquivos") && docs.isNotEmpty()) {
                     item(key = "h_docs") {
-                        Text("ARQUIVOS (${docs.size})", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
+                        Text(
+                            text = "Arquivos (${docs.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accentText,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                        )
                     }
                     items(docs, key = { "sd_${it.id}" }) { doc ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onOpenDocs() },
-                            color = colors.surface1,
-                            border = BorderStroke(1.dp, colors.border)
-                        ) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(shape = RoundedCornerShape(12.dp), color = colors.accentSoft, modifier = Modifier.size(40.dp)) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(doc.extension, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colors.accentText)
-                                    }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenDocs() }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accentSoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(doc.extension, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.accentText)
                                 }
-                                Column {
-                                    Text(highlightedMatch(doc.name, q, colors.accentSoft, colors.accentText), style = MaterialTheme.typography.labelLarge, color = colors.text1)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(highlightedMatch(doc.name, q, colors.accentSoft, colors.accentText), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = colors.text1)
                                     Text("${doc.sizeLabel} · ${doc.dateLabel}", style = MaterialTheme.typography.labelSmall, color = colors.text3)
                                 }
                             }
+                            HorizontalDivider(modifier = Modifier.padding(start = 70.dp), thickness = 0.5.dp, color = colors.border)
                         }
                     }
                 }
 
                 if (showSec("Links") && links.isNotEmpty()) {
                     item(key = "h_links") {
-                        Text("LINKS (${links.size})", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
+                        Text(
+                            text = "Links (${links.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accentText,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                        )
                     }
                     items(links, key = { "sl_${it.id}" }) { lk ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onOpenLink(lk.domain) },
-                            color = colors.surface1,
-                            border = BorderStroke(1.dp, colors.border)
-                        ) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(shape = RoundedCornerShape(12.dp), color = colors.surface2, modifier = Modifier.size(40.dp)) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.Link, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(19.dp))
-                                    }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenLink(lk.domain) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.surface2),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Link, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(20.dp))
                                 }
-                                Column {
-                                    Text(highlightedMatch(lk.title, q, colors.accentSoft, colors.accentText), style = MaterialTheme.typography.labelLarge, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(highlightedMatch(lk.title, q, colors.accentSoft, colors.accentText), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(lk.domain, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("${lk.chatName} · ${lk.dateLabel}", style = MaterialTheme.typography.labelSmall, color = colors.text3)
                                 }
                             }
+                            HorizontalDivider(modifier = Modifier.padding(start = 70.dp), thickness = 0.5.dp, color = colors.border)
                         }
                     }
                 }

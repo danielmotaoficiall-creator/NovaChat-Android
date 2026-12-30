@@ -55,12 +55,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.novachat.model.CallMediaType
 import com.novachat.state.NovaUiState
 import com.novachat.ui.components.AvatarBadge
 import com.novachat.ui.components.NovaAnchoredMenu
 import com.novachat.ui.components.NovaAnchoredMenuEntry
-import com.novachat.ui.components.NovaFloatingCircleButton
 import com.novachat.ui.components.NovaInfoRowCard
 import com.novachat.ui.components.NovaTactileActionTile
 import com.novachat.ui.components.buildMuteMenuEntries
@@ -155,74 +155,112 @@ fun ContactDetailScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
-            .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Floating circular top chrome (no heavy opaque top bar or divider)
-        Row(
+        // Telegram-style surface1 top header
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .background(colors.surface1)
+                .statusBarsPadding()
         ) {
-            NovaFloatingCircleButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Voltar",
-                onClick = onBack
-            )
-
-            Box {
-                NovaFloatingCircleButton(
-                    icon = Icons.Rounded.MoreVert,
-                    contentDescription = "Mais opções",
-                    onClick = { showOverflowMenu = true }
-                )
-                NovaAnchoredMenu(
-                    expanded = showOverflowMenu,
-                    onDismiss = { showOverflowMenu = false },
-                    entries = buildList {
-                        if (handle.isNotBlank()) {
-                            add(
-                                NovaAnchoredMenuEntry(
-                                    label = "Copiar @$handle",
-                                    icon = Icons.Outlined.ContentCopy,
-                                    onClick = { onCopyHandle("@$handle") }
-                                )
-                            )
-                        }
-                        add(
-                            NovaAnchoredMenuEntry(
-                                label = "Buscar na conversa",
-                                icon = Icons.Outlined.Search,
-                                onClick = { onSearchInChat(chat.name) }
-                            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { onBack() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Voltar",
+                            tint = colors.text1,
+                            modifier = Modifier.size(22.dp)
                         )
-                        add(
-                            NovaAnchoredMenuEntry(
-                                label = "Mídia e arquivos",
-                                icon = Icons.Outlined.PhotoLibrary,
-                                onClick = onOpenMedia
-                            )
-                        )
-                        if (otherUid.isNotBlank()) {
-                            add(
-                                NovaAnchoredMenuEntry(
-                                    label = if (isBlocked) "Desbloquear contato" else "Bloquear contato",
-                                    icon = if (isBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
-                                    destructive = !isBlocked,
-                                    onClick = { showBlockConfirm = true }
-                                )
-                            )
-                        }
                     }
-                )
+                    Text(
+                        text = "Perfil",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text1
+                    )
+                }
+
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { showOverflowMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Mais opções",
+                            tint = colors.text1,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    NovaAnchoredMenu(
+                        expanded = showOverflowMenu,
+                        onDismiss = { showOverflowMenu = false },
+                        entries = buildList {
+                            if (handle.isNotBlank()) {
+                                add(
+                                    NovaAnchoredMenuEntry(
+                                        label = "Copiar @$handle",
+                                        icon = Icons.Outlined.ContentCopy,
+                                        onClick = { onCopyHandle("@$handle") }
+                                    )
+                                )
+                            }
+                            add(
+                                NovaAnchoredMenuEntry(
+                                    label = "Buscar na conversa",
+                                    icon = Icons.Outlined.Search,
+                                    onClick = { onSearchInChat(chat.name) }
+                                )
+                            )
+                            add(
+                                NovaAnchoredMenuEntry(
+                                    label = "Mídia e arquivos",
+                                    icon = Icons.Outlined.PhotoLibrary,
+                                    onClick = onOpenMedia
+                                )
+                            )
+                            if (otherUid.isNotBlank()) {
+                                add(
+                                    NovaAnchoredMenuEntry(
+                                        label = if (isBlocked) "Desbloquear contato" else "Bloquear contato",
+                                        icon = if (isBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
+                                        destructive = !isBlocked,
+                                        onClick = { showBlockConfirm = true }
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.border)
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // Centered circular hero identity
