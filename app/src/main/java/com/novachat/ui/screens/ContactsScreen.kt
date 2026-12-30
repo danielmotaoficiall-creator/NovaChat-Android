@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -23,7 +24,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.novachat.model.CallMediaType
 import com.novachat.model.ContactPerson
 import com.novachat.state.NovaUiState
@@ -47,6 +52,7 @@ import com.novachat.ui.theme.NovaTheme
 @Composable
 fun ContactsScreen(
     uiState: NovaUiState,
+    onOpenDrawer: () -> Unit = {},
     onSearchChange: (String) -> Unit,
     onSelectFilter: (String) -> Unit,
     onOpenAddByHandle: () -> Unit,
@@ -69,43 +75,85 @@ fun ContactsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
-            .statusBarsPadding()
     ) {
-        Row(
+        // Telegram-style Top Bar + Inline Search + Filter Tabs
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .background(colors.surface1)
+                .statusBarsPadding()
         ) {
-            Text("Contatos", style = MaterialTheme.typography.titleLarge, color = colors.text1)
-            Surface(
-                modifier = Modifier.clip(CircleShape).clickable { onOpenAddByHandle() },
-                color = colors.accent
-            ) {
-                Text("+ @usuario", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp))
-            }
-        }
-
-        Column(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().height(42.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = colors.surface1,
-                border = BorderStroke(1.dp, colors.border)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { onOpenDrawer() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Menu,
+                            contentDescription = "Abrir menu",
+                            tint = colors.text1,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    Text(
+                        text = "Contatos",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text1
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable { onOpenAddByHandle() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PersonAdd,
+                        contentDescription = "Adicionar por @usuario",
+                        tint = colors.accentText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            // Compact Telegram search field
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.surface2)
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.text3, modifier = Modifier.size(18.dp))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (uiState.contactSearch.isEmpty()) {
-                            Text("Filtrar por nome ou @usuario...", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                            Text("Buscar por nome ou @usuario", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
                         }
                         BasicTextField(
                             value = uiState.contactSearch,
@@ -119,34 +167,52 @@ fun ContactsScreen(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 listOf("Todos", "Online").forEach { f ->
                     val selected = uiState.contactFilter == f
-                    Surface(
-                        modifier = Modifier.clip(CircleShape).clickable { onSelectFilter(f) },
-                        color = if (selected) colors.accent else colors.surface1,
-                        border = if (selected) null else BorderStroke(1.dp, colors.border)
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectFilter(f) }
+                            .padding(horizontal = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(f, style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else colors.text2, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
+                        Text(
+                            text = f,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colors.accentText else colors.text3,
+                            modifier = Modifier.padding(vertical = 6.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(if (selected) 28.dp else 0.dp)
+                                .height(2.5.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) colors.accent else Color.Transparent)
+                        )
                     }
                 }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.border)
         }
-
-        Spacer(Modifier.height(10.dp))
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(bottom = 100.dp)
         ) {
             if (filtered.isEmpty()) {
                 item(key = "empty_contacts") {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border),
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                        border = BorderStroke(0.5.dp, colors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 20.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -155,7 +221,7 @@ fun ContactsScreen(
                             Text("Nenhum outro usuário encontrado", style = MaterialTheme.typography.titleMedium, color = colors.text1)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Assim que outra pessoa criar conta no NovaChat, ela aparecerá aqui automaticamente (ou busque pelo botão + @usuario).",
+                                "Assim que outra pessoa criar conta no NovaChat, ela aparecerá aqui automaticamente (ou toque no ícone de adicionar @usuario acima).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.text3,
                                 textAlign = TextAlign.Center
@@ -171,30 +237,35 @@ fun ContactsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = colors.accentText,
-                            modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 2.dp)
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
                         )
                     }
                     items(list, key = { it.id }) { ct ->
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.surface1
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
+                                    .clickable { onChatContact(ct) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 AvatarBadge(
                                     avatar = ct.avatar,
-                                    size = 46.dp,
-                                    cornerRadius = 23.dp,
+                                    size = 48.dp,
+                                    cornerRadius = 24.dp,
                                     presence = ct.presence,
-                                    onlineDotBorderColor = colors.surface1
+                                    onlineDotBorderColor = colors.canvas
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(ct.name, style = MaterialTheme.typography.titleMedium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = ct.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.text1,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         text = "${ct.statusText} · ${ct.role}",
                                         style = MaterialTheme.typography.bodySmall,
@@ -203,25 +274,42 @@ fun ContactsScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    com.novachat.ui.components.NovaFloatingCircleButton(
-                                        icon = Icons.Outlined.ChatBubbleOutline,
-                                        contentDescription = "Mensagem",
-                                        onClick = { onChatContact(ct) },
-                                        size = 40.dp,
-                                        tint = colors.accentText,
-                                        containerColor = colors.accentSoft
-                                    )
-                                    com.novachat.ui.components.NovaFloatingCircleButton(
-                                        icon = Icons.Rounded.Call,
-                                        contentDescription = "Ligar",
-                                        onClick = { onCallContact(ct, CallMediaType.VOICE) },
-                                        size = 40.dp,
-                                        tint = colors.text2,
-                                        containerColor = colors.surface2
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onChatContact(ct) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ChatBubbleOutline,
+                                            contentDescription = "Mensagem",
+                                            tint = colors.accentText,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onCallContact(ct, CallMediaType.VOICE) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Call,
+                                            contentDescription = "Ligar",
+                                            tint = colors.text2,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 74.dp),
+                                thickness = 0.5.dp,
+                                color = colors.border
+                            )
                         }
                     }
                 }

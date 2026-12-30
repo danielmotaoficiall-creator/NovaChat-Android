@@ -1,5 +1,6 @@
 package com.novachat.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,26 +29,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MarkChatRead
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +67,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,14 +82,16 @@ import com.novachat.state.NovaUiState
 import com.novachat.ui.components.AvatarBadge
 import com.novachat.ui.components.NovaAnchoredMenu
 import com.novachat.ui.components.NovaAnchoredMenuEntry
-import com.novachat.ui.components.NovaBrandMark
+import com.novachat.ui.theme.NovaMotion
 import com.novachat.ui.theme.NovaTheme
 
 @Composable
 fun ChatsScreen(
     uiState: NovaUiState,
+    onOpenDrawer: () -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenStatus: () -> Unit,
+    onOpenStory: (Int) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenAddByHandle: () -> Unit,
     onOpenCreateGroup: () -> Unit,
@@ -96,9 +106,17 @@ fun ChatsScreen(
     onMarkChatRead: (String) -> Unit
 ) {
     val colors = NovaTheme.colors
-    var showGroupMenu by remember { mutableStateOf(false) }
+    val reduced = NovaTheme.reducedMotion
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
     val filters = listOf("Todas", "Não lidas", "Diretas", "Grupos")
     val baseChats = uiState.chats.filter { it.isArchived == uiState.showArchivedChats }
+    val archivedPreviewNames = uiState.chats
+        .filter { it.isArchived }
+        .take(3)
+        .joinToString(", ") { it.name.substringBefore(" ") }
+        .ifBlank { "Toque para ver conversas arquivadas" }
+
     val filteredChats = baseChats.filter { chat ->
         when (uiState.chatFilter) {
             "Não lidas" -> chat.unreadCount > 0
@@ -107,7 +125,25 @@ fun ChatsScreen(
             else -> true
         }
     }
-    val onlineContacts = uiState.contacts.filter { it.online }.take(8)
+
+    // Group active stories by author for Telegram-style Stories Rail
+    val peerStoryGroups = uiState.stories
+        .filter { !it.isMine }
+        .groupBy { it.authorUid.ifBlank { it.id } }
+        .values
+        .map { items ->
+            val firstUnseen = items.firstOrNull { !it.seen } ?: items.first()
+            Triple(
+                items.last(),
+                uiState.stories.indexOf(firstUnseen).coerceAtLeast(0),
+                items.any { !it.seen }
+            )
+        }
+    val myStoriesCount = uiState.stories.count { it.isMine }
+    val storyAuthorUids = peerStoryGroups.map { it.first.authorUid }.toSet()
+    val onlineContacts = uiState.contacts
+        .filter { it.online && it.id !in storyAuthorUids }
+        .take(8)
 
     Box(
         modifier = Modifier
@@ -117,237 +153,390 @@ fun ChatsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .background(colors.canvas)
         ) {
-            // Top Bar
-            Row(
+            // Telegram-style Top Header Bar
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .background(colors.surface1)
+                    .statusBarsPadding()
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (uiState.showArchivedChats) {
-                        com.novachat.ui.components.NovaFloatingCircleButton(
-                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Voltar às conversas",
-                            onClick = { onToggleShowArchived(false) },
-                            size = 36.dp
-                        )
-                        Text("Arquivadas", style = MaterialTheme.typography.titleLarge, color = colors.text1)
-                    } else {
-                        NovaBrandMark(size = 30.dp)
-                        Text("NovaChat", style = MaterialTheme.typography.titleLarge, color = colors.text1)
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .height(38.dp)
-                            .clip(CircleShape)
-                            .clickable { onOpenStatus() },
-                        color = colors.surface1,
-                        border = BorderStroke(
-                            1.dp,
-                            if (uiState.unseenStoriesCount > 0) colors.accent else colors.border
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (uiState.showArchivedChats) onToggleShowArchived(false) else onOpenDrawer()
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(16.dp))
-                            Text("Status", style = MaterialTheme.typography.labelMedium, color = colors.text1)
-                            if (uiState.unseenStoriesCount > 0) {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(colors.accent))
+                            Icon(
+                                imageVector = if (uiState.showArchivedChats) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Menu,
+                                contentDescription = if (uiState.showArchivedChats) "Voltar às conversas" else "Abrir menu",
+                                tint = colors.text1,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        Text(
+                            text = if (uiState.showArchivedChats) "Arquivadas" else "NovaChat",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.text1
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .clickable { onOpenSearch() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Buscar",
+                                tint = colors.text1,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        if (!uiState.showArchivedChats) {
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showOverflowMenu = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "Mais opções",
+                                        tint = colors.text1,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                NovaAnchoredMenu(
+                                    expanded = showOverflowMenu,
+                                    onDismiss = { showOverflowMenu = false },
+                                    entries = listOf(
+                                        NovaAnchoredMenuEntry(
+                                            label = "Novo grupo",
+                                            icon = Icons.Rounded.GroupAdd,
+                                            onClick = onOpenCreateGroup
+                                        ),
+                                        NovaAnchoredMenuEntry(
+                                            label = "Entrar com link do grupo",
+                                            icon = Icons.Outlined.Link,
+                                            onClick = onOpenJoinGroup
+                                        ),
+                                        NovaAnchoredMenuEntry(
+                                            label = if (uiState.starredMessages.isEmpty()) {
+                                                "Mensagens salvas"
+                                            } else {
+                                                "Mensagens salvas (${uiState.starredMessages.size})"
+                                            },
+                                            icon = Icons.Outlined.BookmarkBorder,
+                                            accentColor = colors.amber,
+                                            onClick = onOpenStarredMessages
+                                        ),
+                                        NovaAnchoredMenuEntry(
+                                            label = if (colors.isDark) "Alternar tema" else "Modo escuro",
+                                            icon = if (colors.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                            onClick = onCycleTheme
+                                        )
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Telegram-style Stories Rail directly under header
+                if (!uiState.showArchivedChats) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Own Status Circle
+                        item(key = "my_story_bubble") {
+                            Column(
+                                modifier = Modifier
+                                    .width(62.dp)
+                                    .clickable { onOpenStatus() },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(modifier = Modifier.size(56.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .border(
+                                                width = if (myStoriesCount > 0) 2.dp else 1.2.dp,
+                                                brush = if (myStoriesCount > 0) {
+                                                    Brush.linearGradient(listOf(colors.accent, colors.online))
+                                                } else {
+                                                    Brush.linearGradient(listOf(colors.borderStrong, colors.borderStrong))
+                                                },
+                                                shape = CircleShape
+                                            )
+                                            .padding(3.dp)
+                                    ) {
+                                        AvatarBadge(
+                                            avatar = uiState.userAvatar,
+                                            size = 50.dp,
+                                            cornerRadius = 25.dp
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.accent)
+                                            .border(2.dp, colors.surface1, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Novo Status",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = if (myStoriesCount > 0) "Meu Status" else "Status",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 11.sp,
+                                    color = colors.text2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // Peer Stories with Telegram ring
+                        items(peerStoryGroups, key = { "st_${it.first.authorUid}" }) { (story, openIdx, hasUnseen) ->
+                            Column(
+                                modifier = Modifier
+                                    .width(62.dp)
+                                    .clickable { onOpenStory(openIdx) },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .border(
+                                            width = if (hasUnseen) 2.2.dp else 1.2.dp,
+                                            brush = if (hasUnseen) {
+                                                Brush.linearGradient(listOf(colors.accent, colors.online))
+                                            } else {
+                                                Brush.linearGradient(listOf(colors.borderStrong, colors.borderStrong))
+                                            },
+                                            shape = CircleShape
+                                        )
+                                        .padding(3.dp)
+                                ) {
+                                    AvatarBadge(
+                                        avatar = story.avatar,
+                                        size = 50.dp,
+                                        cornerRadius = 25.dp
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = story.authorName.substringBefore(" "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (hasUnseen) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (hasUnseen) colors.text1 else colors.text3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // Online contacts without active stories
+                        items(onlineContacts, key = { "on_${it.id}" }) { ct ->
+                            val directChat = uiState.chats.firstOrNull {
+                                it.category == ChatCategory.DIRECT && it.name.equals(ct.name, ignoreCase = true)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .width(62.dp)
+                                    .clickable {
+                                        if (directChat != null) onOpenChat(directChat.id) else onOpenAddByHandle()
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AvatarBadge(
+                                    avatar = ct.avatar,
+                                    size = 54.dp,
+                                    cornerRadius = 27.dp,
+                                    presence = ct.presence,
+                                    onlineDotBorderColor = colors.surface1
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    text = ct.name.substringBefore(" "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 11.sp,
+                                    color = colors.text2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
 
-                    Box {
-                        com.novachat.ui.components.NovaFloatingCircleButton(
-                            icon = Icons.Rounded.GroupAdd,
-                            contentDescription = "Grupos e favoritas",
-                            onClick = { showGroupMenu = true },
-                            size = 38.dp,
-                            tint = colors.text2
-                        )
-                        NovaAnchoredMenu(
-                            expanded = showGroupMenu,
-                            onDismiss = { showGroupMenu = false },
-                            entries = listOf(
-                                NovaAnchoredMenuEntry(
-                                    label = "Criar novo grupo",
-                                    icon = Icons.Rounded.GroupAdd,
-                                    onClick = onOpenCreateGroup
-                                ),
-                                NovaAnchoredMenuEntry(
-                                    label = "Entrar com link do grupo",
-                                    icon = Icons.Outlined.PushPin,
-                                    onClick = onOpenJoinGroup
-                                ),
-                                NovaAnchoredMenuEntry(
-                                    label = if (uiState.starredMessages.isEmpty()) {
-                                        "Mensagens favoritas"
-                                    } else {
-                                        "Mensagens favoritas (${uiState.starredMessages.size})"
-                                    },
-                                    icon = Icons.Rounded.Star,
-                                    accentColor = Color(0xFFF59E0B),
-                                    onClick = onOpenStarredMessages
-                                )
+                    // Telegram Folder Tabs with bottom accent indicator bar
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filters, key = { "folder_$it" }) { filter ->
+                            val selected = uiState.chatFilter == filter
+                            val textColor by animateColorAsState(
+                                targetValue = if (selected) colors.accentText else colors.text3,
+                                animationSpec = NovaMotion.fastTween(reduced),
+                                label = "folderTabColor"
                             )
-                        )
+                            val count = when (filter) {
+                                "Não lidas" -> uiState.totalUnreadCount
+                                "Grupos" -> baseChats.count { it.category == ChatCategory.GROUP && it.unreadCount > 0 }
+                                else -> 0
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                                    .clickable { onSelectFilter(filter) }
+                                    .padding(horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = filter,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = textColor
+                                    )
+                                    if (count > 0) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (selected) colors.accent else colors.surface3
+                                        ) {
+                                            Text(
+                                                text = if (count > 99) "99+" else "$count",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) Color.White else colors.text2,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (selected) 36.dp else 0.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                        .background(if (selected) colors.accent else Color.Transparent)
+                                )
+                            }
+                        }
                     }
-
-                    com.novachat.ui.components.NovaFloatingCircleButton(
-                        icon = Icons.Rounded.Search,
-                        contentDescription = "Busca Global",
-                        onClick = onOpenSearch,
-                        size = 38.dp,
-                        tint = colors.text2
-                    )
-
-                    com.novachat.ui.components.NovaFloatingCircleButton(
-                        icon = if (colors.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                        contentDescription = "Alternar tema",
-                        onClick = onCycleTheme,
-                        size = 38.dp,
-                        tint = colors.text2
-                    )
                 }
+
+                HorizontalDivider(thickness = 0.5.dp, color = colors.border)
             }
 
+            // Edge-to-Edge Telegram Chat List
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 128.dp)
+                contentPadding = PaddingValues(bottom = 112.dp)
             ) {
-                if (!uiState.showArchivedChats && onlineContacts.isNotEmpty()) {
-                    item(key = "online_rail") {
-                        Column(modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
+                if (!uiState.showArchivedChats && uiState.archivedChatsCount > 0) {
+                    item(key = "archived_row") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .clickable { onToggleShowArchived(true) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text("ONLINE AGORA", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp)
-                                Text("${onlineContacts.size} ativos", style = MaterialTheme.typography.labelSmall, color = colors.online)
-                            }
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(onlineContacts, key = { "on_${it.id}" }) { ct ->
-                                    Column(
-                                        modifier = Modifier.width(58.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(54.dp)
-                                                .border(2.dp, colors.online, CircleShape)
-                                                .padding(3.dp)
-                                        ) {
-                                            AvatarBadge(avatar = ct.avatar, size = 48.dp, cornerRadius = 24.dp)
-                                        }
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(ct.name.substringBefore(" "), style = MaterialTheme.typography.labelSmall, color = colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.surface2),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Archive,
+                                        contentDescription = null,
+                                        tint = colors.text2,
+                                        modifier = Modifier.size(23.dp)
+                                    )
                                 }
-                            }
-                        }
-                    }
-                }
-
-                if (!uiState.showArchivedChats) {
-                    item(key = "filter_chips") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(filters) { filter ->
-                                val selected = uiState.chatFilter == filter
-                                val label = if (filter == "Não lidas" && uiState.totalUnreadCount > 0) {
-                                    "Não lidas (${uiState.totalUnreadCount})"
-                                } else {
-                                    filter
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Conversas arquivadas",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.text1
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = archivedPreviewNames,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.text3,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 Surface(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { onSelectFilter(filter) },
-                                    color = if (selected) colors.accent else colors.surface1,
-                                    border = if (selected) null else BorderStroke(1.dp, colors.border)
+                                    shape = CircleShape,
+                                    color = colors.surface3
                                 ) {
                                     Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) Color.White else colors.text2,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                        text = "${uiState.archivedChatsCount}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.text2,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
                             }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                    }
-
-                    if (uiState.archivedChatsCount > 0) {
-                        item(key = "archived_banner") {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { onToggleShowArchived(true) },
-                                color = colors.surface1,
-                                border = BorderStroke(1.dp, colors.border)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Archive,
-                                            contentDescription = null,
-                                            tint = colors.accentText,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = "Arquivadas",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.text1
-                                        )
-                                    }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colors.surface2
-                                    ) {
-                                        Text(
-                                            text = "${uiState.archivedChatsCount}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.accentText,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 78.dp),
+                                thickness = 0.5.dp,
+                                color = colors.border
+                            )
                         }
                     }
                 }
@@ -357,8 +546,8 @@ fun ChatsScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 18.dp),
-                            shape = RoundedCornerShape(24.dp),
+                                .padding(horizontal = 20.dp, vertical = 24.dp),
+                            shape = RoundedCornerShape(20.dp),
                             color = colors.surface1,
                             border = BorderStroke(1.dp, colors.border)
                         ) {
@@ -373,9 +562,9 @@ fun ChatsScreen(
                                     else -> "Nenhuma conversa ainda"
                                 }
                                 val emptyDesc = when {
-                                    uiState.showArchivedChats -> "Segure em uma conversa para arquivá-la e manter sua caixa limpa."
+                                    uiState.showArchivedChats -> "Segure em uma conversa para arquivá-la e manter sua lista organizada."
                                     uiState.chatFilter == "Não lidas" -> "Você não tem mensagens pendentes de leitura."
-                                    else -> "Conecte-se em tempo real buscando alguém pelo @usuario ou criando um grupo com contatos cadastrados."
+                                    else -> "Toque no lápis abaixo para iniciar uma conversa pelo @usuario ou crie um novo grupo."
                                 }
                                 Text(emptyTitle, style = MaterialTheme.typography.titleMedium, color = colors.text1)
                                 Text(
@@ -388,7 +577,7 @@ fun ChatsScreen(
                                     Spacer(Modifier.height(4.dp))
                                     Button(
                                         onClick = onOpenAddByHandle,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -396,7 +585,7 @@ fun ChatsScreen(
                                     }
                                     OutlinedButton(
                                         onClick = onOpenCreateGroup,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, colors.borderStrong),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -408,7 +597,7 @@ fun ChatsScreen(
                     }
                 } else {
                     items(filteredChats, key = { it.id }) { chat ->
-                        ChatRowItem(
+                        TelegramChatRowItem(
                             chat = chat,
                             isMuted = uiState.mutedChatIds.contains(chat.id),
                             onClick = { onOpenChat(chat.id) },
@@ -428,19 +617,25 @@ fun ChatsScreen(
             }
         }
 
+        // Classic Circular Telegram Compose FAB (Pencil)
         if (!uiState.showArchivedChats) {
             FloatingActionButton(
                 onClick = onOpenAddByHandle,
                 containerColor = colors.accent,
                 contentColor = Color.White,
-                shape = RoundedCornerShape(18.dp),
+                shape = CircleShape,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(end = 18.dp, bottom = 92.dp)
-                    .size(54.dp)
+                    .padding(end = 16.dp, bottom = 74.dp)
+                    .size(56.dp)
             ) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Nova conversa por @usuario")
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Nova conversa por @usuario",
+                    modifier = Modifier.size(23.dp)
+                )
             }
         }
     }
@@ -448,7 +643,7 @@ fun ChatsScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRowItem(
+private fun TelegramChatRowItem(
     chat: ChatThread,
     isMuted: Boolean,
     onClick: () -> Unit,
@@ -459,146 +654,171 @@ private fun ChatRowItem(
 ) {
     val colors = NovaTheme.colors
     var showRowMenu by remember { mutableStateOf(false) }
+    val rowBg = if (chat.isPinned) colors.surface1.copy(alpha = 0.52f) else Color.Transparent
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 3.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(colors.surface1)
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = { showRowMenu = true }
-                )
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .background(rowBg)
         ) {
-            AvatarBadge(
-                avatar = chat.avatar,
-                size = 50.dp,
-                cornerRadius = 25.dp,
-                presence = if (chat.category == ChatCategory.GROUP) null else chat.presence,
-                onlineDotBorderColor = colors.surface1
-            )
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = chat.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.text1,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (chat.isPinned) {
-                            Icon(
-                                Icons.Rounded.PushPin,
-                                contentDescription = "Conversa fixada",
-                                tint = colors.accentText,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                        if (isMuted) {
-                            Icon(
-                                Icons.Rounded.NotificationsOff,
-                                contentDescription = "Silenciado",
-                                tint = colors.text3,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = chat.time,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (chat.unreadCount > 0) colors.accentText else colors.text3,
-                        fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = { showRowMenu = true }
                     )
-                }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AvatarBadge(
+                    avatar = chat.avatar,
+                    size = 54.dp,
+                    cornerRadius = 27.dp,
+                    presence = if (chat.category == ChatCategory.GROUP) null else chat.presence,
+                    onlineDotBorderColor = if (chat.isPinned) colors.surface1 else colors.canvas
+                )
 
-                Spacer(Modifier.height(3.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    // Top Row: Name + Mute icon (left) | Read Checkmarks + Time (right — Telegram signature)
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (chat.typing && !chat.typingLabel.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             Text(
-                                text = chat.typingLabel,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontStyle = FontStyle.Italic,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.online,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        } else if (!chat.draftText.isNullOrBlank()) {
-                            Text(
-                                text = "Rascunho: ",
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = chat.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = colors.coral
-                            )
-                            Text(
-                                text = chat.draftText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.text2,
+                                color = colors.text1,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        } else {
-                            if (chat.lastFromMe) {
+                            if (isMuted) {
+                                Icon(
+                                    Icons.Rounded.NotificationsOff,
+                                    contentDescription = "Silenciado",
+                                    tint = colors.text3,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (chat.lastFromMe && chat.draftText.isNullOrBlank() && !chat.typing) {
                                 Icon(
                                     imageVector = if (chat.lastFromMeRead) Icons.Rounded.DoneAll else Icons.Rounded.Done,
                                     contentDescription = if (chat.lastFromMeRead) "Lida" else "Enviada",
-                                    tint = if (chat.lastFromMeRead) colors.online else colors.text3,
+                                    tint = if (chat.lastFromMeRead) colors.online else colors.accentText,
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
                             Text(
-                                text = chat.preview,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (chat.unreadCount > 0) colors.text1 else colors.text2,
-                                fontWeight = if (chat.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = chat.time,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 12.sp,
+                                color = if (chat.unreadCount > 0 && !isMuted) colors.accentText else colors.text3,
+                                fontWeight = if (chat.unreadCount > 0) FontWeight.Medium else FontWeight.Normal
                             )
                         }
                     }
-                    if (chat.unreadCount > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.accent
+
+                    Spacer(Modifier.height(4.dp))
+
+                    // Bottom Row: Preview/Draft/Typing (left) | Unread Badge or Pin (right)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(
-                                text = "${chat.unreadCount}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            if (chat.typing && !chat.typingLabel.isNullOrBlank()) {
+                                Text(
+                                    text = chat.typingLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.accentText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (!chat.draftText.isNullOrBlank()) {
+                                Text(
+                                    text = "Rascunho: ",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.coral
+                                )
+                                Text(
+                                    text = chat.draftText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.text2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Text(
+                                    text = chat.preview,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (chat.unreadCount > 0) colors.text1 else colors.text2,
+                                    fontWeight = if (chat.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (chat.unreadCount > 0) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isMuted) colors.surface3 else colors.accent
+                            ) {
+                                Text(
+                                    text = if (chat.unreadCount > 99) "99+" else "${chat.unreadCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 11.5.sp,
+                                    color = if (isMuted) colors.text2 else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (chat.isPinned) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Conversa fixada",
+                                tint = colors.text3,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .rotate(45f)
                             )
                         }
                     }
                 }
             }
+
+            // Telegram Signature Inset Hairline Divider (starts right after the avatar)
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 78.dp),
+                thickness = 0.5.dp,
+                color = colors.border
+            )
         }
 
         NovaAnchoredMenu(

@@ -460,71 +460,76 @@ fun FloatingPillBottomBar(
     modifier: Modifier = Modifier
 ) {
     val colors = NovaTheme.colors
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
+            .background(colors.glass)
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
-            color = colors.glass,
-            border = BorderStroke(1.dp, colors.borderStrong),
-            shadowElevation = if (colors.isDark) 12.dp else 8.dp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(colors.border)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MainNavTab.entries.forEach { tab ->
-                    val selected = currentRoute == tab.route
-                    Column(
+            MainNavTab.entries.forEach { tab ->
+                val selected = currentRoute == tab.route
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectTab(tab) }
+                        .padding(vertical = 4.dp)
+                        .semantics { contentDescription = tab.label },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(CircleShape)
                             .background(if (selected) colors.accentSoft else Color.Transparent)
-                            .clickable { onSelectTab(tab) }
-                            .padding(vertical = 7.dp)
-                            .semantics { contentDescription = tab.label },
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box {
-                            Icon(
-                                imageVector = if (selected) tab.activeIcon else tab.idleIcon,
-                                contentDescription = null,
-                                tint = if (selected) colors.accentText else colors.text2,
-                                modifier = Modifier.size(21.dp)
-                            )
-                            if (tab == MainNavTab.CHATS && unreadCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.accent),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (unreadCount > 9) "9+" else unreadCount.toString(),
-                                        color = Color.White,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                        Icon(
+                            imageVector = if (selected) tab.activeIcon else tab.idleIcon,
+                            contentDescription = null,
+                            tint = if (selected) colors.accentText else colors.text3,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        if (tab == MainNavTab.CHATS && unreadCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accent),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (unreadCount > 9) "9+" else unreadCount.toString(),
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) colors.accentText else colors.text2
-                        )
                     }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) colors.accentText else colors.text3,
+                        maxLines = 1
+                    )
                 }
             }
         }

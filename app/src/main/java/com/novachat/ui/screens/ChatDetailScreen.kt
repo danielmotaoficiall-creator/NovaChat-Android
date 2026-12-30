@@ -631,43 +631,60 @@ fun ChatDetailScreen(
         val otherUid = uiState.activeDirectOtherUid.orEmpty()
         var showHeaderMenu by remember { mutableStateOf(false) }
 
-        Surface(color = colors.glass) {
+        Surface(color = colors.surface1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .height(58.dp)
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    com.novachat.ui.components.NovaFloatingCircleButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Voltar",
-                        onClick = onBack,
-                        size = 38.dp
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onBack() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Voltar",
+                            tint = colors.text1,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { if (isGroup) onOpenGroup(chat.id) else onOpenContactDetail() }
-                            .padding(vertical = 2.dp, horizontal = 4.dp),
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AvatarBadge(
                             avatar = chat.avatar,
-                            size = 38.dp,
-                            cornerRadius = 19.dp,
+                            size = 40.dp,
+                            cornerRadius = 20.dp,
                             presence = if (isGroup || isBlocked) null else chat.presence,
                             onlineDotBorderColor = colors.surface1
                         )
                         Column {
-                            Text(chat.name, style = MaterialTheme.typography.titleMedium, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = chat.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.text1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             val headerSubtitle = when {
                                 isBlocked -> "Contato bloqueado"
                                 chat.typing && !chat.typingLabel.isNullOrBlank() -> chat.typingLabel
@@ -675,15 +692,16 @@ fun ChatDetailScreen(
                             }
                             val headerSubtitleColor = when {
                                 isBlocked -> colors.coral
-                                chat.typing -> colors.online
+                                chat.typing -> colors.accentText
                                 isGroup -> colors.text3
                                 else -> presenceDotColor(chat.presence)
                             }
                             Text(
                                 text = headerSubtitle,
                                 style = MaterialTheme.typography.labelSmall,
+                                fontSize = 12.sp,
                                 fontStyle = if (chat.typing) FontStyle.Italic else FontStyle.Normal,
-                                fontWeight = if (chat.typing) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (chat.typing) FontWeight.Medium else FontWeight.Normal,
                                 color = headerSubtitleColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -692,32 +710,50 @@ fun ChatDetailScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    com.novachat.ui.components.NovaFloatingCircleButton(
-                        icon = Icons.Rounded.Call,
-                        contentDescription = "Chamada de voz",
-                        onClick = { onStartCall(CallMediaType.VOICE) },
-                        size = 36.dp,
-                        tint = colors.text2,
-                        containerColor = Color.Transparent
-                    )
-                    com.novachat.ui.components.NovaFloatingCircleButton(
-                        icon = Icons.Rounded.Videocam,
-                        contentDescription = "Chamada de vídeo",
-                        onClick = { onStartCall(CallMediaType.VIDEO) },
-                        size = 36.dp,
-                        tint = colors.text2,
-                        containerColor = Color.Transparent
-                    )
-                    Box {
-                        com.novachat.ui.components.NovaFloatingCircleButton(
-                            icon = androidx.compose.material.icons.Icons.Rounded.MoreVert,
-                            contentDescription = "Mais opções",
-                            onClick = { showHeaderMenu = true },
-                            size = 36.dp,
-                            tint = colors.text2,
-                            containerColor = Color.Transparent
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onStartCall(CallMediaType.VOICE) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Call,
+                            contentDescription = "Chamada de voz",
+                            tint = colors.text1,
+                            modifier = Modifier.size(21.dp)
                         )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onStartCall(CallMediaType.VIDEO) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = "Chamada de vídeo",
+                            tint = colors.text1,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable { showHeaderMenu = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Mais opções",
+                                tint = colors.text1,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         com.novachat.ui.components.NovaAnchoredMenu(
                             expanded = showHeaderMenu,
                             onDismiss = { showHeaderMenu = false },
@@ -987,26 +1023,46 @@ fun ChatDetailScreen(
             HorizontalDivider(color = colors.border)
         }
 
-        // Messages Canvas
+        // Messages Canvas with subtle Telegram-inspired geometric pattern
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = 18.dp.toPx()
-                var x = step / 2f
-                while (x < size.width) {
-                    var y = step / 2f
-                    while (y < size.height) {
-                        drawCircle(color = colors.dotGrid, radius = 1.2.dp.toPx(), center = Offset(x, y))
-                        y += step
+                val step = 30.dp.toPx()
+                val motifRadius = 4.5.dp.toPx()
+                var rowIdx = 0
+                var y = step / 2f
+                while (y < size.height) {
+                    val xOffset = if (rowIdx % 2 == 0) 0f else step / 2f
+                    var x = step / 2f + xOffset
+                    var colIdx = 0
+                    while (x < size.width) {
+                        val center = Offset(x, y)
+                        if ((rowIdx + colIdx) % 3 == 0) {
+                            drawCircle(
+                                color = colors.dotGrid,
+                                radius = motifRadius,
+                                center = center,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+                            )
+                        } else {
+                            drawCircle(
+                                color = colors.dotGrid,
+                                radius = 1.3.dp.toPx(),
+                                center = center
+                            )
+                        }
+                        x += step
+                        colIdx++
                     }
-                    x += step
+                    y += step
+                    rowIdx++
                 }
             }
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (chat.messages.isEmpty()) {
                     item(key = "empty_msgs") {
@@ -1017,15 +1073,15 @@ fun ChatDetailScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = colors.surface1,
-                                border = BorderStroke(1.dp, colors.border)
+                                shape = RoundedCornerShape(16.dp),
+                                color = colors.surface1.copy(alpha = 0.92f),
+                                border = BorderStroke(0.5.dp, colors.border)
                             ) {
                                 Text(
-                                    text = "Envie a primeira mensagem segura para ${chat.name}.",
+                                    text = "Envie a primeira mensagem para ${chat.name}.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.text2,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                 )
                             }
                         }
@@ -1035,13 +1091,12 @@ fun ChatDetailScreen(
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                             Surface(
                                 shape = CircleShape,
-                                color = colors.surface1,
-                                border = BorderStroke(1.dp, colors.border)
+                                color = colors.surface2.copy(alpha = 0.82f)
                             ) {
                                 Text(
-                                    text = "Conversa privada no NovaChat",
+                                    text = "Hoje · Conversa privada",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.text3,
+                                    color = colors.text2,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                 )
                             }
@@ -1050,36 +1105,38 @@ fun ChatDetailScreen(
 
                     itemsIndexed(chat.messages, key = { _, m -> m.id }) { idx, msg ->
                         val prev = chat.messages.getOrNull(idx - 1)
+                        val next = chat.messages.getOrNull(idx + 1)
                         val samePrev = prev != null && prev.fromMe == msg.fromMe && prev.senderName == msg.senderName
+                        val sameNext = next != null && next.fromMe == msg.fromMe && next.senderName == msg.senderName
                         val shape = if (msg.fromMe) {
                             RoundedCornerShape(
-                                topStart = 20.dp,
-                                topEnd = if (samePrev) 6.dp else 20.dp,
-                                bottomEnd = 6.dp,
-                                bottomStart = 20.dp
+                                topStart = 17.dp,
+                                topEnd = if (samePrev) 6.dp else 17.dp,
+                                bottomEnd = if (sameNext) 6.dp else 4.dp,
+                                bottomStart = 17.dp
                             )
                         } else {
                             RoundedCornerShape(
-                                topStart = if (samePrev) 6.dp else 20.dp,
-                                topEnd = 20.dp,
-                                bottomEnd = 20.dp,
-                                bottomStart = 6.dp
+                                topStart = if (samePrev) 6.dp else 17.dp,
+                                topEnd = 17.dp,
+                                bottomEnd = 17.dp,
+                                bottomStart = if (sameNext) 6.dp else 4.dp
                             )
                         }
 
                         val showActions = uiState.activeReactionMessageId == msg.id
                         val isPinnedMsg = chat.pinnedMessageId == msg.id
-                        val bubblePadding = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 6.dp else 12.dp
+                        val bubblePadding = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 4.dp else 11.dp
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = if (samePrev) 1.dp else 7.dp),
+                                .padding(top = if (samePrev) 1.dp else 6.dp),
                             horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start
                         ) {
                             if (showActions) {
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
+                                    shape = RoundedCornerShape(22.dp),
                                     color = colors.surface1,
                                     border = BorderStroke(1.dp, colors.borderStrong),
                                     shadowElevation = 6.dp,
@@ -1175,7 +1232,7 @@ fun ChatDetailScreen(
                             Box {
                                 Box(
                                     modifier = Modifier
-                                        .widthIn(max = 296.dp)
+                                        .widthIn(max = 304.dp)
                                         .clip(shape)
                                         .then(
                                             if (msg.fromMe) {
@@ -1191,7 +1248,7 @@ fun ChatDetailScreen(
                                                 Modifier
                                                     .background(colors.recvBubble)
                                                     .border(
-                                                        width = if (isActiveSearchMatch) 2.dp else 1.dp,
+                                                        width = if (isActiveSearchMatch) 2.dp else 0.5.dp,
                                                         color = when {
                                                             isActiveSearchMatch -> Color(0xFFF59E0B)
                                                             isPinnedMsg -> colors.accent
@@ -1214,34 +1271,34 @@ fun ChatDetailScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = colors.accentText,
-                                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp)
+                                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 7.dp)
                                             )
                                         }
 
                                         msg.replyTo?.let { ref ->
                                             Row(
                                                 modifier = Modifier
-                                                    .padding(start = 10.dp, end = 10.dp, top = 8.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .padding(start = 9.dp, end = 9.dp, top = 7.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
                                                     .background(Color.Black.copy(alpha = 0.18f))
-                                                    .padding(8.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                                             ) {
                                                 Box(
                                                     Modifier
-                                                        .width(3.dp)
-                                                        .height(28.dp)
+                                                        .width(2.5.dp)
+                                                        .height(26.dp)
                                                         .clip(CircleShape)
                                                         .background(if (msg.fromMe) Color.White else colors.accent)
                                                 )
                                                 Column {
-                                                    Text(ref.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = if (msg.fromMe) Color.White else colors.text1)
-                                                    Text(ref.preview, style = MaterialTheme.typography.labelSmall, color = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(ref.senderName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = if (msg.fromMe) Color.White else colors.accentText)
+                                                    Text(ref.preview, style = MaterialTheme.typography.labelSmall, color = if (msg.fromMe) Color.White.copy(alpha = 0.82f) else colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
                                             }
                                         }
 
-                                        Column(modifier = Modifier.padding(horizontal = bubblePadding, vertical = 8.dp)) {
+                                        Column(modifier = Modifier.padding(horizontal = bubblePadding, vertical = 7.dp)) {
                                             RichMessageContent(
                                                 msg = msg,
                                                 isLoadingMedia = uiState.loadingMediaMessageId == msg.id,
@@ -1299,60 +1356,43 @@ fun ChatDetailScreen(
                                                 onDoubleTapLike = { onLikeMessage(msg.id) },
                                                 onLongPressActions = { onToggleMessageActions(msg.id) }
                                             )
-                                            Spacer(Modifier.height(4.dp))
+                                            Spacer(Modifier.height(3.dp))
                                             Row(
                                                 modifier = Modifier
                                                     .align(Alignment.End)
                                                     .padding(horizontal = if (msg.type == MessageType.IMAGE || msg.type == MessageType.VIDEO) 6.dp else 0.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 if (msg.isStarred) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Star,
                                                         contentDescription = "Favorita",
                                                         tint = Color(0xFFF59E0B),
-                                                        modifier = Modifier.size(12.dp)
+                                                        modifier = Modifier.size(11.dp)
                                                     )
                                                 }
                                                 if (isPinnedMsg) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.PushPin,
                                                         contentDescription = "Fixada",
-                                                        tint = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.accentText,
-                                                        modifier = Modifier.size(12.dp)
+                                                        tint = if (msg.fromMe) Color.White.copy(alpha = 0.78f) else colors.accentText,
+                                                        modifier = Modifier.size(11.dp)
                                                     )
                                                 }
-                                                Icon(
-                                                    imageVector = if (msg.likedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                                    contentDescription = "Curtir mensagem",
-                                                    tint = if (msg.likedByMe) colors.coral else if (msg.fromMe) Color.White.copy(alpha = 0.72f) else colors.text3,
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable { onLikeMessage(msg.id) }
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Share,
-                                                    contentDescription = "Compartilhar mensagem",
-                                                    tint = if (msg.fromMe) Color.White.copy(alpha = 0.72f) else colors.text3,
-                                                    modifier = Modifier
-                                                        .size(15.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable { sharingMessage = msg }
-                                                )
-                                                val metaLabel = if (msg.isEdited) "editada · ${msg.time}" else msg.time
+                                                val metaLabel = if (msg.isEdited) "editada ${msg.time}" else msg.time
                                                 Text(
                                                     text = metaLabel,
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 11.sp,
                                                     fontStyle = if (msg.isEdited) FontStyle.Italic else FontStyle.Normal,
-                                                    color = if (msg.fromMe) Color.White.copy(alpha = 0.8f) else colors.text3
+                                                    color = if (msg.fromMe) Color.White.copy(alpha = 0.78f) else colors.text3
                                                 )
                                                 if (msg.fromMe) {
                                                     Icon(
                                                         imageVector = if (msg.isRead) Icons.Rounded.DoneAll else Icons.Rounded.Done,
                                                         contentDescription = if (msg.isRead) "Lida" else "Enviada",
-                                                        tint = if (msg.isRead) colors.online else Color.White.copy(alpha = 0.72f),
+                                                        tint = if (msg.isRead) colors.online else Color.White.copy(alpha = 0.78f),
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                 }
@@ -1523,102 +1563,91 @@ fun ChatDetailScreen(
                 }
             )
         } else {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .background(colors.surface1)
             ) {
-                Surface(
+                HorizontalDivider(thickness = 0.5.dp, color = colors.border)
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp, max = 120.dp),
-                    shape = RoundedCornerShape(26.dp),
-                    color = colors.surface1,
-                    border = BorderStroke(1.dp, if (uiState.isEditingMessage) colors.accent else colors.borderStrong)
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp, max = 128.dp)
+                        .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
+                    if (!uiState.isEditingMessage) {
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.CenterStart
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = !busySending) { showAttachmentDialog = true },
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (uiState.composerText.isEmpty()) {
-                                Text(
-                                    text = if (uiState.isEditingMessage) "Editar mensagem..." else "Mensagem...",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.text3
-                                )
-                            }
-                            BasicTextField(
-                                value = uiState.composerText,
-                                onValueChange = onComposerChange,
-                                maxLines = 4,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text1),
-                                cursorBrush = SolidColor(colors.accent),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(onSend = { onSendMessage() }),
-                                modifier = Modifier.fillMaxWidth()
+                            Icon(
+                                imageVector = Icons.Rounded.AttachFile,
+                                contentDescription = "Anexar mídia, documento ou enquete",
+                                tint = colors.text2,
+                                modifier = Modifier.size(22.dp).rotate(45f)
                             )
                         }
+                    }
 
-                        if (!uiState.isEditingMessage) {
-                            // Paperclip (Documents, Image, Video, Audio, Contact, Camera)
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = !busySending) { showAttachmentDialog = true },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AttachFile,
-                                    contentDescription = "Anexar mídia ou documento",
-                                    tint = colors.text2,
-                                    modifier = Modifier.size(21.dp).rotate(45f)
-                                )
-                            }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (uiState.composerText.isEmpty()) {
+                            Text(
+                                text = if (uiState.isEditingMessage) "Editar mensagem..." else "Mensagem",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.text3
+                            )
+                        }
+                        BasicTextField(
+                            value = uiState.composerText,
+                            onValueChange = onComposerChange,
+                            maxLines = 5,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text1),
+                            cursorBrush = SolidColor(colors.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { onSendMessage() }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
-                            // Quick Camera button (WhatsApp style — visible when input is empty)
-                            if (!hasText) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = !busySending) { requestCamera("PHOTO") },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhotoCamera,
-                                        contentDescription = "Tirar foto com a câmera",
-                                        tint = colors.text2,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                            }
+                    if (!uiState.isEditingMessage && !hasText) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = !busySending) { requestCamera("PHOTO") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = "Tirar foto com a câmera",
+                                tint = colors.text2,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
-                }
 
-                // Dynamic Action Button: Check (Edit) / Send (Typing) / Mic (Empty)
-                Surface(
-                    modifier = Modifier
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = !busySending) {
-                            if (uiState.isEditingMessage || hasText) onSendMessage() else requestAudioRecord()
-                        },
-                    color = colors.accent
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    // Telegram Dynamic Action Button: Check (Edit) / Paper-Plane Send (Typing) / Mic (Empty)
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(if (uiState.isEditingMessage || hasText) colors.accent else Color.Transparent)
+                            .clickable(enabled = !busySending) {
+                                if (uiState.isEditingMessage || hasText) onSendMessage() else requestAudioRecord()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         AnimatedContent(
                             targetState = Triple(busySending, uiState.isEditingMessage, hasText),
                             transitionSpec = {
@@ -1628,24 +1657,28 @@ fun ChatDetailScreen(
                             label = "composerAction"
                         ) { (loading, editingMode, textMode) ->
                             when {
-                                loading -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                loading -> CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = if (editingMode || textMode) Color.White else colors.accentText
+                                )
                                 editingMode -> Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = "Salvar edição",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                                 textMode -> Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = "Enviar mensagem",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                                 else -> Icon(
                                     imageVector = Icons.Rounded.Mic,
                                     contentDescription = "Gravar áudio",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = colors.text2,
+                                    modifier = Modifier.size(23.dp)
                                 )
                             }
                         }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -23,9 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,7 @@ import com.novachat.ui.theme.NovaTheme
 @Composable
 fun CallsScreen(
     uiState: NovaUiState,
+    onOpenDrawer: () -> Unit = {},
     onSelectFilter: (String) -> Unit,
     onCreateLink: () -> Unit,
     onStartCall: (CallRecord) -> Unit
@@ -64,78 +68,122 @@ fun CallsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
-            .statusBarsPadding()
     ) {
-        Row(
+        // Telegram-style Top Bar with Menu + Filter Tabs
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .background(colors.surface1)
+                .statusBarsPadding()
         ) {
-            Text("Chamadas", style = MaterialTheme.typography.titleLarge, color = colors.text1)
-            Surface(
-                shape = CircleShape,
-                color = colors.surface1,
-                border = BorderStroke(1.dp, colors.border)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(modifier = Modifier.padding(3.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable { onOpenDrawer() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Menu,
+                            contentDescription = "Abrir menu",
+                            tint = colors.text1,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    Text(
+                        text = "Chamadas",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text1
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(end = 6.dp)) {
                     listOf("Todas", "Perdidas").forEach { f ->
                         val selected = uiState.callFilter == f
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (selected) colors.accent else Color.Transparent)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { onSelectFilter(f) }
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .padding(horizontal = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(f, style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else colors.text2)
+                            Text(
+                                text = f,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) colors.accentText else colors.text3,
+                                modifier = Modifier.padding(vertical = 6.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(if (selected) 28.dp else 0.dp)
+                                    .height(2.5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) colors.accent else Color.Transparent)
+                            )
                         }
                     }
                 }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.border)
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(bottom = 100.dp)
         ) {
+            // Edge-to-edge Invite Link Row
             item(key = "call_link") {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { onCreateLink() },
-                    color = colors.surface1,
-                    border = BorderStroke(1.dp, colors.border)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onCreateLink() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Surface(shape = RoundedCornerShape(14.dp), color = colors.accentSoft, modifier = Modifier.size(44.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Link, contentDescription = null, tint = colors.accentText)
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(colors.accentSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Link, contentDescription = null, tint = colors.accentText, modifier = Modifier.size(22.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Copiar link da sua conta", style = MaterialTheme.typography.titleMedium, color = colors.text1)
-                            Text("Convide amigos pelo @${uiState.userHandle}", style = MaterialTheme.typography.bodyMedium, color = colors.text3)
+                            Text("Copiar link da sua conta", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.text1)
+                            Text("Convide amigos pelo @${uiState.userHandle}", style = MaterialTheme.typography.bodySmall, color = colors.text3)
                         }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.text3)
                     }
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.border)
                 }
             }
 
             if (calls.isEmpty()) {
                 item(key = "empty_calls") {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border),
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                        border = BorderStroke(0.5.dp, colors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 20.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -154,29 +202,32 @@ fun CallsScreen(
                 }
             } else {
                 item(key = "recent_label") {
-                    Spacer(Modifier.height(4.dp))
-                    Text("RECENTES", style = MaterialTheme.typography.labelSmall, color = colors.text3, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp))
+                    Text(
+                        text = "Recentes",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accentText,
+                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                    )
                 }
 
                 items(calls, key = { it.id }) { call ->
                     val isMissed = call.direction == CallDirection.MISSED
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = colors.surface1,
-                        border = BorderStroke(1.dp, colors.border)
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .clickable { onStartCall(call) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            AvatarBadge(avatar = call.avatar, size = 44.dp, cornerRadius = 15.dp)
+                            AvatarBadge(avatar = call.avatar, size = 48.dp, cornerRadius = 24.dp)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = call.name,
                                     style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (isMissed) colors.coral else colors.text1,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -198,23 +249,26 @@ fun CallsScreen(
                                     Text("${call.timeLabel} · ${call.durationLabel}", style = MaterialTheme.typography.labelSmall, color = colors.text3)
                                 }
                             }
-                            Surface(
+                            Box(
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .size(40.dp)
+                                    .clip(CircleShape)
                                     .clickable { onStartCall(call) },
-                                color = colors.surface2
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (call.mediaType == CallMediaType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                                        contentDescription = "Ligar novamente",
-                                        tint = colors.accentText,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (call.mediaType == CallMediaType.VIDEO) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                    contentDescription = "Ligar novamente",
+                                    tint = colors.accentText,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 74.dp),
+                            thickness = 0.5.dp,
+                            color = colors.border
+                        )
                     }
                 }
             }

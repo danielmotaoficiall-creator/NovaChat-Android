@@ -10,11 +10,15 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,10 +41,12 @@ import com.novachat.ui.components.FloatingToastBanner
 import com.novachat.ui.components.IncomingMessageBanner
 import com.novachat.ui.components.LightboxOverlayView
 import com.novachat.ui.components.MainNavTab
+import com.novachat.ui.components.NovaTelegramDrawerSheet
 import com.novachat.ui.components.PublishStatusDialog
 import com.novachat.ui.components.QrCodeOverlay
 import com.novachat.ui.components.RealCallOverlayView
 import com.novachat.ui.components.StoryViewerOverlay
+import kotlinx.coroutines.launch
 import com.novachat.ui.screens.CallsScreen
 import com.novachat.ui.screens.ChatDetailScreen
 import com.novachat.ui.screens.ChatsScreen
@@ -172,7 +178,49 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
     }
 
     val topLevelRoutes = setOf(NovaRoutes.CHATS, NovaRoutes.CALLS, NovaRoutes.CONTACTS, NovaRoutes.PROFILE)
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
+    val drawerEnabled = uiState.isAuthenticated &&
+        currentRoute in topLevelRoutes &&
+        !uiState.isAppLocked &&
+        uiState.activeStoryIndex == null &&
+        !uiState.publishStatusDialogOpen
 
+    fun navigateTopTab(route: String) {
+        if (currentRoute != route) {
+            navController.navigate(route) {
+                popUpTo(NovaRoutes.CHATS) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = drawerEnabled,
+        drawerContent = {
+            if (uiState.isAuthenticated) {
+                NovaTelegramDrawerSheet(
+                    uiState = uiState,
+                    onCloseDrawer = { drawerScope.launch { drawerState.close() } },
+                    onCycleTheme = viewModel::cycleThemeMode,
+                    onOpenQr = { viewModel.setQrSheetOpen(true) },
+                    onOpenProfile = { navigateTopTab(NovaRoutes.PROFILE) },
+                    onOpenCreateGroup = { viewModel.setCreateGroupDialogOpen(true) },
+                    onOpenJoinGroup = { viewModel.setJoinGroupDialogOpen(true) },
+                    onOpenContacts = { navigateTopTab(NovaRoutes.CONTACTS) },
+                    onOpenCalls = { navigateTopTab(NovaRoutes.CALLS) },
+                    onOpenStarredMessages = { showStarredMessagesDialog = true },
+                    onOpenStatus = { navController.navigate(NovaRoutes.STATUS) },
+                    onOpenArchivedChats = {
+                        viewModel.setShowArchivedChats(true)
+                        navigateTopTab(NovaRoutes.CHATS)
+                    }
+                )
+            }
+        }
+    ) {
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
@@ -229,11 +277,13 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             composable(NovaRoutes.CHATS) {
                 ChatsScreen(
                     uiState = uiState,
+                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
                     onOpenChat = { id ->
                         viewModel.openConversation(id)
                         navController.navigate(NovaRoutes.CHAT_DETAIL)
                     },
                     onOpenStatus = { navController.navigate(NovaRoutes.STATUS) },
+                    onOpenStory = viewModel::openStory,
                     onOpenSearch = { navController.navigate(NovaRoutes.GLOBAL_SEARCH) },
                     onOpenAddByHandle = { viewModel.setAddByHandleDialogOpen(true) },
                     onOpenCreateGroup = { viewModel.setCreateGroupDialogOpen(true) },
@@ -427,6 +477,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             composable(NovaRoutes.CALLS) {
                 CallsScreen(
                     uiState = uiState,
+                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
                     onSelectFilter = viewModel::setCallFilter,
                     onCreateLink = {
                         val link = "@${uiState.userHandle}"
@@ -444,6 +495,7 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
             composable(NovaRoutes.CONTACTS) {
                 ContactsScreen(
                     uiState = uiState,
+                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
                     onSearchChange = viewModel::updateContactSearch,
                     onSelectFilter = viewModel::setContactFilter,
                     onOpenAddByHandle = { viewModel.setAddByHandleDialogOpen(true) },
@@ -694,5 +746,6 @@ fun NovaChatApp(viewModel: NovaChatViewModel) {
                 onBiometricUnlocked = viewModel::unlockWithBiometricSuccess
             )
         }
+    }
     }
 }
