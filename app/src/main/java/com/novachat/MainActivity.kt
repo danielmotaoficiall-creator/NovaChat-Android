@@ -20,7 +20,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.novachat.model.NovaThemeMode
 import com.novachat.notifications.NovaForegroundTracker
 import com.novachat.notifications.NovaNotificationManager
-import com.novachat.notifications.NovaRealtimeService
 import com.novachat.state.NovaChatViewModel
 import com.novachat.ui.navigation.NovaChatApp
 import com.novachat.ui.theme.NovaChatTheme
@@ -45,21 +44,14 @@ class MainActivity : ComponentActivity() {
 
             val notifPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                if (granted && uiState.isAuthenticated) {
-                    NovaRealtimeService.startIfSignedIn(this)
-                }
-            }
+            ) { _ -> }
 
             LaunchedEffect(uiState.isAuthenticated) {
-                if (uiState.isAuthenticated) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !NovaNotificationManager.hasNotificationPermission(this@MainActivity)
-                    ) {
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        NovaRealtimeService.startIfSignedIn(this@MainActivity)
-                    }
+                if (uiState.isAuthenticated &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !NovaNotificationManager.hasNotificationPermission(this@MainActivity)
+                ) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
 

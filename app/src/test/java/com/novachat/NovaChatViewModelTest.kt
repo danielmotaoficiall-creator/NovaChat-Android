@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -1004,6 +1005,61 @@ class NovaChatViewModelTest {
         assertEquals(15, vm.uiState.value.stories.count { it.mediaType == com.novachat.model.StatusMediaType.IMAGE })
         assertEquals(1, vm.uiState.value.stories.count { it.mediaType == com.novachat.model.StatusMediaType.VIDEO })
     }
+
+    @Test
+    fun incomingMessageAlertTriggersOnlyForOtherUsersAndRespectsMuteAndBlock() = runTest {
+        val repo = FakeNovaRepository()
+        val bruno = repo.signUp("Bruno Lima", "bruno_l", "bruno@novachat.dev", "NovaChat2026").getOrThrow()
+        repo.signUp("Carla Dias", "carla_d", "carla@novachat.dev", "NovaChat2026").getOrThrow()
+        repo.signOut()
+
+        val vm = NovaChatViewModel(repo)
+        vm.updateLoginEmail("ana@novachat.dev")
+        vm.updateLoginPassword("SenhaForte123")
+        vm.signIn {}
+        advanceUntilIdle()
+
+        vm.findAndOpenChatByHandle("bruno_l") {}
+        advanceUntilIdle()
+        val convId = vm.uiState.value.activeChatId
+        assertTrue(convId.isNotBlank())
+
+        // Switch away from Bruno's chat so incoming messages from Bruno should alert Ana
+        vm.findAndOpenChatByHandle("carla_d") {}
+        advanceUntilIdle()
+
+        // 1. Incoming message from another user triggers alert
+        repo.simulateIncomingConversationMessage(convId, bruno.uid, "Oi Ana, tudo bem?")
+        runCurrent()
+        val alert = vm.uiState.value.incomingBanner
+        assertNotNull(alert)
+        assertEquals(convId, alert?.conversationId)
+        assertEquals("Oi Ana, tudo bem?", alert?.preview)
+
+        // Clear banner
+        vm.dismissIncomingBanner()
+        assertNull(vm.uiState.value.incomingBanner)
+
+        // 2. Message sent by self does NOT trigger incoming alert
+        repo.simulateIncomingConversationMessage(convId, repo.anaProfile.uid, "Minha própria mensagem")
+        runCurrent()
+        assertNull(vm.uiState.value.incomingBanner)
+
+        // 3. Muted conversation does NOT trigger incoming alert
+        vm.setConversationMuted(convId, muted = true, summary = "Silenciada")
+        runCurrent()
+        repo.simulateIncomingConversationMessage(convId, bruno.uid, "Mensagem silenciada")
+        runCurrent()
+        assertNull(vm.uiState.value.incomingBanner)
+
+        // 4. Unmute + Block user -> blocked user does NOT trigger incoming alert
+        vm.setConversationMuted(convId, muted = false, summary = "Ativada")
+        vm.toggleBlockUser(bruno.uid, bruno.displayName)
+        runCurrent()
+        repo.simulateIncomingConversationMessage(convId, bruno.uid, "Mensagem de bloqueado")
+        runCurrent()
+        assertNull(vm.uiState.value.incomingBanner)
+    }
 }
 
 private class FakeNovaRepository : NovaRepository {
@@ -1035,7 +1091,7 @@ private class FakeNovaRepository : NovaRepository {
                 c.copy(
                     lastMessageText = text,
                     lastMessageSenderId = senderUid,
-                    lastMessageAt = System.currentTimeMillis() + 5000L
+                    lastMessageAt = maxOf(c.lastMessageAt + 1_000L, System.currentTimeMillis() + 5_000L)
                 )
             } else c
         }

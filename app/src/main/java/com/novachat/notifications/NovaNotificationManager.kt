@@ -73,9 +73,9 @@ data class NotificationChatLine(
 
 object NovaNotificationManager {
     private const val LEGACY_CHANNEL_MESSAGES = "novachat_messages"
+    private const val LEGACY_CHANNEL_SYNC = "novachat_sync"
     const val CHANNEL_MESSAGES = "novachat_messages_v2"
     const val CHANNEL_CALLS = "novachat_calls"
-    const val CHANNEL_SYNC = "novachat_sync"
 
     const val EXTRA_CONVERSATION_ID = "extra_conversation_id"
     const val EXTRA_CALL_ID = "extra_call_id"
@@ -86,17 +86,19 @@ object NovaNotificationManager {
     const val ACTION_MARK_READ = "com.novachat.app.action.MARK_READ"
     const val KEY_TEXT_REPLY = "novachat_key_text_reply"
 
-    const val SYNC_NOTIFICATION_ID = 9001
+    private const val LEGACY_SYNC_NOTIFICATION_ID = 9001
     private const val CALL_NOTIFICATION_ID = 9002
 
     private val unreadHistoryByConv = ConcurrentHashMap<String, MutableList<NotificationChatLine>>()
 
     fun ensureChannels(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(LEGACY_SYNC_NOTIFICATION_ID) }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-        // Remove legacy PRIVATE channel so Android creates the upgraded HIGH + PUBLIC rich channel
+        // Remove legacy PRIVATE channel and old persistent foreground sync channel
         runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES) }
+        runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_SYNC) }
 
         val msgSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val msgAudioAttrs = AudioAttributes.Builder()
@@ -137,18 +139,7 @@ object NovaNotificationManager {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
-        val syncChannel = NotificationChannel(
-            CHANNEL_SYNC,
-            "Conexão em segundo plano",
-            NotificationManager.IMPORTANCE_MIN
-        ).apply {
-            description = "Mantém notificações de mensagens e chamadas ativas"
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(false)
-        }
-
-        manager.createNotificationChannels(listOf(msgChannel, callChannel, syncChannel))
+        manager.createNotificationChannels(listOf(msgChannel, callChannel))
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -363,28 +354,6 @@ object NovaNotificationManager {
         runCatching {
             NotificationManagerCompat.from(context).notify(CALL_NOTIFICATION_ID, notification)
         }
-    }
-
-    fun buildSyncForegroundNotification(context: Context): Notification {
-        ensureChannels(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            context,
-            SYNC_NOTIFICATION_ID,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return NotificationCompat.Builder(context, CHANNEL_SYNC)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("NovaChat conectado")
-            .setContentText("Recebendo mensagens e chamadas em tempo real")
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setSilent(true)
-            .setOngoing(true)
-            .setContentIntent(pending)
-            .build()
     }
 
     fun clearConversationHistory(conversationId: String) {

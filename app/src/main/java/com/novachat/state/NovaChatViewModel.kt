@@ -46,7 +46,6 @@ import com.novachat.model.UserPresence
 import com.novachat.notifications.NovaForegroundTracker
 import com.novachat.notifications.NovaNotificationManager
 import com.novachat.notifications.NovaReadStore
-import com.novachat.notifications.NovaRealtimeService
 import com.novachat.security.AuthValidator
 import com.novachat.security.NovaBackupManager
 import com.novachat.security.PasswordStrength
@@ -741,7 +740,6 @@ class NovaChatViewModel(
                 blockScreenshots = savedPrivacy.blockScreenshots
             )
         }
-        appContext?.let { NovaRealtimeService.startIfSignedIn(it) }
 
         sessionJobs += viewModelScope.launch {
             repository.observeCurrentUser(uid).collect { profile ->
@@ -1060,6 +1058,17 @@ class NovaChatViewModel(
                 )
             )
         }
+
+        if (!NovaForegroundTracker.isAppInForeground && NovaForegroundTracker.shouldNotifyCall(incoming.id)) {
+            appContext?.let { ctx ->
+                NovaNotificationManager.showIncomingCallNotification(
+                    context = ctx,
+                    callId = incoming.id,
+                    callerName = incoming.callerName,
+                    mediaType = incoming.mediaType
+                )
+            }
+        }
     }
 
     private fun cancelSessionListeners() {
@@ -1266,7 +1275,6 @@ class NovaChatViewModel(
     fun signOut(onSignedOut: () -> Unit) {
         val uid = _uiState.value.userUid
         if (uid.isNotBlank()) avatarStore?.clear(uid)
-        appContext?.let { NovaRealtimeService.stop(it) }
         cancelSessionListeners()
         appLockPinHash = null
         appLockPinSalt = null
@@ -1301,7 +1309,6 @@ class NovaChatViewModel(
                     appLockPinHash = null
                     appLockPinSalt = null
                     lastBackgroundedAtMs = 0L
-                    appContext?.let { NovaRealtimeService.stop(it) }
                     cancelSessionListeners()
                     val preservedTheme = _uiState.value.themeMode
                     val preservedMotion = _uiState.value.reducedMotion
